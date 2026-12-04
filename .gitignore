@@ -3,5 +3,6 @@ __pycache__/
 *.zip
 *.bak
 _update/
-.claude/
+.claude/*
+!.claude/settings.json
 tests/_home/

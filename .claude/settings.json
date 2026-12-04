@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && { python tools/diary.py check 2>/dev/null || py -3 tools/diary.py check; }",
+            "timeout": 60,
+            "statusMessage": "Checking the project diary"
+          }
+        ]
+      }
+    ]
+  }
+}
