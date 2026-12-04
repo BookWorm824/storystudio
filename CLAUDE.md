@@ -4,9 +4,22 @@ This folder is **StoryStudio** (an AI editing helper for Premiere stories, movie
 videos). The CleanView brief in the folder above does not apply here.
 
 Several Claude accounts, on more than one computer, work on this project. They don't share
-memory, so they share **DIARY.md** instead.
+memory, so they share **DIARY.md** (what was done) and **TODO.md** (what is left) instead.
 
-## The diary (every session)
+## Every message: to-do list and diary (the owner's rule)
+
+Every time the owner sends a message, before you finish your reply:
+
+1. **Update TODO.md**: add what they asked (in their words, plainly), move anything finished to
+   **Done** with the date (and version), keep **Waiting on you** current with exactly what they
+   need to do or decide, and keep **To do (Claude)** current with what's left for Claude.
+2. **Add a DIARY.md entry** for what you did, even if it was only an answer, advice or a
+   diagnosis (see below).
+3. Commit TODO.md and DIARY.md (with any code change) and push, so other computers get them.
+
+A reminder of this is added to every message by a hook in `.claude/settings.json`.
+
+## The diary (details)
 
 1. **At the start**: new diary entries are shown to you by themselves (a start-up hook runs
    `python tools/diary.py check`, which also does `git pull --ff-only`). If you didn't see a
@@ -14,8 +27,7 @@ memory, so they share **DIARY.md** instead.
    is new; it may change what you do (a fix already made, a release already out, a decision the
    owner made). You don't need to read the whole diary; `python tools/diary.py last 10` shows
    recent entries again.
-2. **Before you commit** (or at the end of a session that changed or decided anything), add one
-   entry, then commit DIARY.md with your work and push:
+2. **For every message you handle**, add one entry, then commit DIARY.md with your work and push:
 
    ```
    python tools/diary.py add "Short title" <<'EOF'
@@ -26,7 +38,7 @@ memory, so they share **DIARY.md** instead.
    EOF
    ```
 
-   Keep it to a few lines. One entry per piece of work, not per commit.
+   Keep it to a few lines.
 3. Never edit or reorder old entries; only add at the bottom.
 4. **This repository is public.** Never put keys, passwords, email addresses, or people's
    personal details in the diary (say "their sister", not a name).

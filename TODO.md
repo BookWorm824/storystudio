@@ -1,0 +1,38 @@
+# StoryStudio to-do list
+
+Kept up to date by every Claude: each time the owner sends a message, Claude adds what was
+asked, moves what got done, and notes what is waiting on the owner. Newest at the top of each
+section. (This page is public on GitHub: no keys, emails or names.)
+
+## Doing now
+
+- (nothing in progress)
+
+## Waiting on you
+
+- **Second computer, Claude sign-in:** close and reopen StoryStudio so it updates to 1.30.7.
+  Then in Settings either click **Sign in to Claude**, or set **Use** to Automatic or ChatGPT.
+  Tell Claude if it still says "Claude isn't signed in". (asked 2026-11-27)
+- **Premiere export error (error code 6):** export to a normal folder on the PC (Desktop or
+  Videos), then copy the video into Google Drive. If it still fails at 0:32 to 0:34, try
+  Software Encoding. Tell Claude how it went. (asked 2026-11-27)
+- **Your sister's StoryStudio:** if it still looks old or the buttons do nothing, she needs the
+  new setup zip (it keeps her settings). (2026-11-27)
+- **New test project:** Chester is archived, so the end-to-end checks need another finished
+  Premiere project to test on. Say which one Claude may use (it only ever works on a copy).
+
+## To do (Claude)
+
+- Confirm 1.30.6 (Check for updates) and 1.30.7 (Claude sign-in) work on the second computer,
+  once you report back.
+- Point `tests/check_tools.py` at the new test project once you choose one.
+
+## Done
+
+- 2026-12-04: To-do list page (this page), and every Claude now updates it and the diary on
+  every message.
+- 2026-12-04: Project diary (DIARY.md), shown to each Claude account when it starts.
+- 2026-11-27: 1.30.7: Settings shows whether Claude is really signed in, with a "Sign in to
+  Claude" button; Automatic uses ChatGPT while Claude is signed out.
+- 2026-11-27: 1.30.6: "Check for updates" no longer says "Something went wrong" after an update.
+- 2026-11-27: 1.30.5: Fal key is tidied, checked with Fal when pasted, and the result shown.

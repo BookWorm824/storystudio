@@ -11,6 +11,17 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'Project rule (CLAUDE.md): for this message, update TODO.md (add what the owner asked, move finished items to Done, note what waits on the owner) and add a DIARY.md entry for what you did, even if it was only advice or a diagnosis (python tools/diary.py add). Commit both and push before you finish.'",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

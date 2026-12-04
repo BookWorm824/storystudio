@@ -88,7 +88,32 @@ def entries():
     return [(i, h, "\n".join(body).rstrip()) for i, h, body in out]
 
 
+def open_todos():
+    """The to-do list (TODO.md) without its Done section, for the start of a session."""
+    try:
+        text = (ROOT / "TODO.md").read_text(encoding="utf8")
+    except OSError:
+        return ""
+    keep, on = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            on = line[3:].strip().lower() != "done"
+        if on:
+            keep.append(line)
+    return "\n".join(keep).strip()
+
+
 def check():
+    try:
+        _check()
+    finally:
+        todo = open_todos()
+        if todo:
+            print("\nTO-DO LIST (TODO.md, open items; keep it up to date on every message):\n"
+                  + todo + "\n")
+
+
+def _check():
     code, msg = _git("pull", "--ff-only", "-q", timeout=30)
     pulled = "" if code == 0 else ("(Couldn't get the latest from GitHub just now: "
                                    f"{msg.splitlines()[-1][:150] if msg else 'no reason given'}."
