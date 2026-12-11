@@ -698,7 +698,8 @@ def api(name, a):
                                lambda p, c, ph: E.fix_audio(st, s, p, c), "done",
                                [e["prepare"] + e["finish"] + 60])}
     if name == "pick_lyrics":
-        f = native_pick("Choose the lyrics", [("Lyrics", "*.txt *.docx *.md *.rtf *.pdf"),
+        f = native_pick("Choose the lyrics", [("Lyrics", "*.txt *.docx *.md *.rtf *.pdf *.srt "
+                                                          "*.lrc *.vtt"),
                                               ("All", "*.*")],
                         str(Path(S.st["project"]).parent) if S.st else None)
         return {"text": core.read_story(f) if f else ""}

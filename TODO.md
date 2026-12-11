@@ -10,6 +10,10 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **Karaoke (1.31.0):** press "Update now", make the karaoke for "Jesus, I Love You" again and
+  check that "Jesus, I love You" now shows at 3:42. If a line is ever skipped or in the wrong
+  place, type the time it's sung in front of it in the lyrics (like `1:47 Jesus, I love You`)
+  and make it again. Tell Claude how it went. (asked 2026-12-11)
 - **Second computer, Claude sign-in:** close and reopen StoryStudio so it updates to 1.30.7.
   Then in Settings either click **Sign in to Claude**, or set **Use** to Automatic or ChatGPT.
   Tell Claude if it still says "Claude isn't signed in". (asked 2026-11-27)
@@ -26,9 +30,15 @@ section. (This page is public on GitHub: no keys, emails or names.)
 - Confirm 1.30.6 (Check for updates) and 1.30.7 (Claude sign-in) work on the second computer,
   once you report back.
 - Point `tests/check_tools.py` at the new test project once you choose one.
+- Karaoke, smaller things the review found (not urgent): a line starting with a Bible verse
+  number like "3:16 for God so loved…" is read as a typed time; an LRC line with two times
+  keeps only the first.
 
 ## Done
 
+- 2026-12-11: 1.31.0: karaoke no longer skips a line it hears sung elsewhere (it puts it back
+  where it's sung), and you can type a time in front of any line to show where it goes (also
+  works with the lyrics timing list, .srt, .lrc and .vtt files).
 - 2026-12-04: To-do list page (this page), and every Claude now updates it and the diary on
   every message.
 - 2026-12-04: Project diary (DIARY.md), shown to each Claude account when it starts.

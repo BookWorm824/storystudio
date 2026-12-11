@@ -260,19 +260,85 @@ def _section_key(label):
     return re.sub(r"\s+", " ", s).strip()
 
 
+# a time in front of a line shows where it's sung: "1:47 Jesus, I love You", "0:22.5 ...",
+# "[01:05.30] ..." (LRC), "00:01:47:23 ..." (Premiere timecode), "1:02:03 ..." (h:mm:ss)
+LINE_TIME = re.compile(r"^\s*[\[(]?\s*(\d{1,2}(?::\d{2}){1,3})(?:[.,](\d{1,3}))?\s*[\])]?"
+                       r"(?:\s*[-\u2013\u2014:]?\s+(?=\S)|(?<=[\])])(?=\S))")
+SUB_ARROW = re.compile(r"^\s*(\d{1,2}(?::\d{2}){1,2})(?:[.,](\d{1,3}))?\s*-->")
+# StoryStudio's own lyrics timing list ends with notes that aren't lyrics
+LIST_NOTES = re.compile(r"^\s*(left out \(|singing with no lyrics)", re.I)
+
+
+def _secs(clock, frac):
+    parts = [int(x) for x in clock.split(":")]
+    if len(parts) == 4:                                   # h:mm:ss:frames
+        h, m, s, f = parts
+        return h * 3600 + m * 60 + s + f / 30.0
+    if len(parts) == 3:
+        h, m, s = parts
+    else:
+        h, (m, s) = 0, parts
+    if s >= 60 or m >= 60:
+        return None
+    return h * 3600 + m * 60 + s + (float("0." + frac) if frac else 0.0)
+
+
+def line_time(s):
+    """(seconds or None, the line without its time)."""
+    q = re.match(r"^\s*\?:\?\?\s+", s)                 # a left-out line in the timing list
+    if q:
+        return None, s[q.end():]
+    m = LINE_TIME.match(s)
+    if not m:
+        return None, s
+    t = _secs(m.group(1), m.group(2))
+    return (t, s[m.end():]) if t is not None else (None, s)
+
+
+def _untime(text):
+    """Subtitle files (.srt, .vtt) become "time text" lines; StoryStudio's own timing list loses
+    its notes at the end."""
+    out, cue, timed = [], None, "-->" in (text or "")
+    for raw in (text or "").lstrip("\ufeff").splitlines():
+        if LIST_NOTES.match(raw):
+            break
+        if timed:
+            raw = re.sub(r"<[^<>]*>|\{\\[^{}]*\}", "", raw)  # <i>, <c>, <00:01.500>, {\an8}
+            if re.match(r"^\s*(Kind|Language|Style|Region)\s*:", raw):
+                continue
+            m = SUB_ARROW.match(raw)
+            if m:
+                cue = _secs(m.group(1), m.group(2))
+                continue
+            s = raw.strip()
+            if not s:
+                cue = None
+                out.append("")
+                continue
+            if re.fullmatch(r"\d+|WEBVTT.*|NOTE.*", s):
+                continue
+            if cue is not None:
+                raw = f"{int(cue // 60)}:{cue % 60:05.2f} {s}"
+                cue = None
+        out.append(raw)
+    return "\n".join(out)
+
+
 def _expand_sections(text):
     """Section labels are not sung, but they often stand in for words: a label like [Chorus]
     with nothing under it means "sing the chorus again", and [Chorus x2] means twice. Returns
     the lyric lines in the order they're sung."""
     sections, cur = [], None
-    for raw in (text or "").splitlines():
+    for raw in _untime(text).splitlines():
         s = raw.strip()
         if not s:
             continue
-        if is_label(s):
-            s = _no_symbols(s).strip().rstrip(":")
+        at, bare = line_time(s)
+        if is_label(bare):
+            s = _no_symbols(bare).strip().rstrip(":")
             m = REPEAT.search(s.rstrip("]) "))
-            cur = {"key": _section_key(s), "times": int(m.group(1)) if m else 1, "lines": []}
+            cur = {"key": _section_key(s), "times": int(m.group(1)) if m else 1, "lines": [],
+                   "at": at}
             sections.append(cur)
         else:
             if cur is None:
@@ -283,6 +349,9 @@ def _expand_sections(text):
     for sec in sections:
         body = sec["lines"]
         if body:
+            if sec.get("at") is not None and line_time(body[0])[0] is None:
+                body = [f"{int(sec['at'] // 60)}:{sec['at'] % 60:05.2f} "
+                        f"{line_time(body[0])[1]}"] + body[1:]
             if sec["key"]:
                 seen[sec["key"]] = body
         elif sec["key"]:
@@ -293,8 +362,13 @@ def _expand_sections(text):
                              if w in sec["key"]), None)
                 if kind:
                     body = next((b for k, b in reversed(list(seen.items())) if kind in k), None)
-            body = body or []
-        out += body * max(1, min(4, sec["times"]))
+            # a repeated section: its lines' times belong to where they were written; a time
+            # on the label ("2:10 [Chorus]") belongs to its first line
+            body = [line_time(x)[1] for x in body or []]
+            if body and sec.get("at") is not None:
+                body[0] = f"{int(sec['at'] // 60)}:{sec['at'] % 60:05.2f} {body[0]}"
+        for n in range(max(1, min(4, sec["times"]))):
+            out += body if n == 0 else [line_time(x)[1] for x in body]
     return out
 
 
@@ -304,6 +378,7 @@ def parse_lyrics(text):
     a line ending in (x2) is sung twice."""
     lines = []
     for s in _expand_sections(text):
+        at, s = line_time(s)                            # "1:47 Jesus, I love You": a hint
         times = 1
         m = REPEAT.search(s)
         if m:
@@ -331,9 +406,11 @@ def parse_lyrics(text):
             elif words:                                    # "-", "&" ... stays with a word
                 words[-1]["text"] += " " + w
         text_shown = " ".join(x["text"] for x in words)
-        for _ in range(times):
+        for n in range(times):
             if words:
                 lines.append({"text": text_shown, "words": [dict(x) for x in words]})
+                if at is not None and n == 0:
+                    lines[-1]["at"] = round(at, 2)
     return lines
 
 
@@ -404,7 +481,7 @@ def time_lyrics(st, lines, progress=None, cancel=None):
         raise StoryError("Please paste the song's lyrics first.")
     job = {"models_dir": str(MODELS), "ffmpeg": ffmpeg(), "audio": song, "words": words,
            "out": str(work / "timing.json"), "vocals_out": str(work / "vocals.wav"),
-           "lines": [len(l["words"]) for l in lines]}
+           "lines": [len(l["words"]) for l in lines], "hints": [l.get("at") for l in lines]}
     (work / "job.json").write_text(json.dumps(job), encoding="utf8")
     try:                                     # never read an earlier run's timings by mistake
         (work / "timing.json").unlink()
@@ -456,12 +533,21 @@ def time_lyrics(st, lines, progress=None, cancel=None):
     timed = []
     for item in result["lines"]:
         line = copy.deepcopy(lines[item["line"]])
+        line["src"] = item["line"]
         for w, t in zip(line["words"], item["words"]):
             if t:
                 w.update(start=t["start"], end=max(t["end"], t["start"] + 0.12),
                          score=t["score"])
         timed.append(line)
     left_out = [lines[i]["text"] for i in result.get("dropped_lines") or []]
+    lines_written = lines
+    put_back = [lines[i]["text"] for i in result.get("put_back") or []]
+    if put_back:
+        log("karaoke: put back where they're heard:", put_back)
+    bad_times = [f"{fmt_time(lines[i]['at'])} {lines[i]['text']}"
+                 for i in result.get("bad_hints") or [] if lines[i].get("at") is not None]
+    if bad_times:
+        log("karaoke: typed times that don't fit:", bad_times)
     extra = result.get("unsung") or []          # singing with no lyrics on it (an extra verse?)
     repeats = [a["lines"] for a in result.get("added") or []]
     lines = timed
@@ -474,7 +560,9 @@ def time_lyrics(st, lines, progress=None, cancel=None):
     weak = sum(1 for l in lines for w in l["words"] if w.get("score", 1) < 0.15)
     total = sum(len(l["words"]) for l in lines)
     st["karaoke"] = {"lines": lines, "weak": weak, "total": total, "left_out": left_out,
-                     "repeats": repeats, "extra": extra}
+                     "repeats": repeats, "extra": extra, "bad_times": bad_times,
+                     "left_rows": [(i, lines_written[i]["text"])
+                                   for i in result.get("dropped_lines") or []]}
     if extra:
         log("karaoke: singing with no lyrics:", extra)
     if left_out:
@@ -922,22 +1010,34 @@ def _finish(st, od, name, out, say):
     for x in (k.get("extra") or [])[:3]:
         when = f"{fmt_time(x['start'])}–{fmt_time(x['end'])}"
         st["levels"].append(
-            f"At {when} the song sings “{x['heard']}” again, but the lyrics only have it once, "
-            "so nothing shows there. Add those lines again where they're sung and make it again."
-            if x.get("kind") == "again" else
-            f"There's singing at {when} that isn't in the lyrics you pasted (it sounded like "
-            f"“{x['heard']}”). If the song has more words, add them where they're sung and "
-            "make it again.")
+            f"At {when} the song sings “{x['heard']}”, but no lyrics show there. To show "
+            f"StoryStudio where a line goes, type the time in front of it in the lyrics, like "
+            f"“{fmt_time(x['start'])} {x['heard'][:40]}”, and make it again.")
+    bad = k.get("bad_times") or []
+    if bad:
+        st["levels"].append(
+            "These times you typed don't fit the singing (out of order, past the end of the "
+            "song, or the lines before them wouldn't have room), so StoryStudio ignored them "
+            "and placed the lines itself: "
+            + "; ".join(f"“{t}”" for t in bad[:4]) + ("…" if len(bad) > 4 else "")
+            + ". Check the times in the lyrics timing list.")
     gone = k.get("left_out") or []
     if gone:
         st["levels"].append(
-            f"{len(gone)} line(s) didn't seem to be sung where they're written, so they're left "
-            "out instead of showing at the wrong time: " + "; ".join(f"“{t}”" for t in gone[:4])
-            + ("…" if len(gone) > 4 else "") + ". If they are sung, check the lyrics order.")
+            f"{len(gone)} line(s) couldn't be found in the singing, so they're left out instead "
+            "of showing at the wrong time: " + "; ".join(f"“{t}”" for t in gone[:4])
+            + ("…" if len(gone) > 4 else "") + ". If one is sung, type the time it starts in "
+            "front of it in the lyrics (like “1:47 " + gone[0][:30] + "”) and make it again.")
     lst = od / f"{name} - lyrics timing.txt"
-    text = "\n".join(f"{fmt_time(l['start'])}  {l['text']}" for l in k["lines"])
+    rows = [(l.get("src", -1), f"{fmt_time(l['start'])}  {l['text']}") for l in k["lines"]]
+    for i, t in k.get("left_rows") or []:          # "?:??": type the time it's sung
+        at = max([n + 1 for n, (src, _) in enumerate(rows) if 0 <= src < i] or [0])
+        rows.insert(at, (i, f"?:??  {t}"))
+    text = "\n".join(r for _, r in rows)
     if gone:
-        text += ("\n\nLeft out (didn't seem to be sung where they're written):\n" +
+        text += ("\n\nLeft out (couldn't be found in the singing; they're marked ?:?? above. "
+                 "Type the time each is sung in place of ?:?? and load this list as the "
+                 "lyrics):\n" +
                  "\n".join(f"  {t}" for t in gone))
     if k.get("extra"):
         text += ("\n\nSinging with no lyrics on screen (what the speech AI heard, so the "

@@ -99,11 +99,34 @@ def main():
     starts = [sum(sizes[:i]) for i in range(len(sizes))]
     text_of = [tuple(spec["words"][starts[i]:starts[i] + sizes[i]]) for i in range(len(sizes))]
 
-    def align(seq):
-        """Forced alignment of these lyric lines (original line numbers, repeats allowed) over
-        the whole song. Returns {(position, word in line): {start, end, score[]}} in frames."""
+    # times the user typed in front of lines ("1:47 Jesus, I love You"), and times found while
+    # running (a left-out line heard later): that line starts there
+    hints = list(spec.get("hints") or [])
+    song_end = em.shape[0] * frame_sec - 0.5
+    hints += [None] * (len(sizes) - len(hints))
+    found_at = {}
+    LEAD = 0.5                     # a typed time can be a little late: start looking just before
+
+    def hint_of(li):
+        return found_at.get(li, hints[li])
+
+    def anchors(seq):
+        """(position, seconds) of the lines in seq that have a time, in order: a time earlier
+        than the one before it is ignored, and a line repeated later only counts once."""
+        out, last, used = [], -1.0, set()
+        for p, li in enumerate(seq):
+            h = hint_of(li)
+            if h is None or li in used or h < last + 0.5 or h > song_end:
+                continue
+            out.append((p, h))
+            last = h
+            used.add(li)
+        return out
+
+    def align_part(seq, p0, p1, f0, f1):
         targets, owner = [], []
-        for pos, li in enumerate(seq):
+        for pos in range(p0, p1):
+            li = seq[pos]
             for k in range(sizes[li]):
                 t = tokens[starts[li] + k]
                 if not t:
@@ -113,20 +136,48 @@ def main():
                     owner.append(None)
                 targets += t
                 owner += [(pos, k)] * len(t)
-        if not targets or len(targets) >= em.shape[0]:
+        if not targets:
             return {}
+        need = len(targets) + sum(1 for a, b in zip(targets, targets[1:]) if a == b)
+        if f1 - f0 <= need:
+            return None                          # too little time for these words
         tg = torch.tensor([targets], dtype=torch.int32)
-        ali, scores = F.forced_align(em[None], tg, blank=blank)
+        ali, scores = F.forced_align(em[None, f0:f1], tg, blank=blank)
         spans = F.merge_tokens(ali[0], scores[0].exp(), blank=blank)
         got = {}
         for sp, o in zip(spans, owner):
             if o is None:
                 continue
-            w = got.setdefault(o, {"start": sp.start, "end": sp.end, "score": []})
-            w["start"] = min(w["start"], sp.start)
-            w["end"] = max(w["end"], sp.end)
+            w = got.setdefault(o, {"start": sp.start + f0, "end": sp.end + f0, "score": []})
+            w["start"] = min(w["start"], sp.start + f0)
+            w["end"] = max(w["end"], sp.end + f0)
             w["score"].append(float(sp.score))
         return got
+
+    def align(seq):
+        """Forced alignment of these lyric lines (original line numbers, repeats allowed) over
+        the whole song; lines with a time start near it. Returns {(position, word in line):
+        {start, end, score[]}} in frames."""
+        anc = anchors(seq)
+        total = em.shape[0]
+        while True:
+            cuts = [(0, 0)] + [(p, min(total, max(0, int((h - LEAD) / frame_sec))))
+                               for p, h in anc] + [(len(seq), total)]
+            got, short = {}, None
+            for i, ((p0, f0), (p1, f1)) in enumerate(zip(cuts, cuts[1:])):
+                if p1 <= p0:
+                    continue
+                part = align_part(seq, p0, p1, f0, f1)
+                if part is None:
+                    short = i
+                    break
+                got.update(part)
+            if short is None:
+                return got
+            if not anc:
+                return {}
+            # not enough time between two times: forget the later one (or the last)
+            anc = anc[:min(short, len(anc) - 1)] + anc[min(short, len(anc) - 1) + 1:]
 
     def span(got, pos, seq):
         ws = [got[(pos, k)] for k in range(sizes[seq[pos]]) if (pos, k) in got]
@@ -187,6 +238,44 @@ def main():
     seq = [i for i in range(len(sizes)) if sizes[i] > 0]
     added = []                     # [(position, how many lines)] of repeats that were added
     got = align(seq)
+
+    def crammed(got, seq):
+        """Lines squashed into far less time than singing them takes (under 0.2 s a word)."""
+        out = []
+        for p in range(len(seq)):
+            s = span(got, p, seq)
+            if not s or (s[1] - s[0]) / len(s[2]) < 0.2:
+                out.append(p)
+        return out
+
+    # a typed time that doesn't fit (the lines before it can't fit in before it, or the line
+    # can't fit after it) squashes its neighbours: forget that time and say so
+    bad_hints = []
+    for _ in range(8):
+        anc = anchors(seq)
+        cr = crammed(got, seq) if anc else []
+        if not cr:
+            break
+        p = cr[0]
+        after = next((a for a in anc if a[0] > p), None)
+        before = next((a for a in reversed(anc) if a[0] <= p), None)
+        best = None
+        for a in (after, before):
+            if a is None:
+                continue
+            li = seq[a[0]]
+            keep, hints[li] = hints[li], None
+            g = align(seq)
+            hints[li] = keep
+            n = len(crammed(g, seq)) if g else len(seq)
+            if n <= len(cr) - 2 and (best is None or n < best[0]):
+                best = (n, li, g)
+        if not best:
+            break
+        _, li, got = best
+        hints[li] = None
+        bad_hints.append(li)
+        say(event="note", text=f"the time typed for line {li + 1} doesn't fit; ignored")
     def low_lines(got, seq):
         """Lines the aligner is unsure of (score under 0.5)."""
         n = 0
@@ -197,7 +286,8 @@ def main():
                 n += 1
         return n
 
-    if heard:
+    timed_lines = sum(1 for h in hints if h is not None)
+    if heard and timed_lines < len(seq) / 2:
         base = unexplained(got, seq)
         base_cost = base + 3 * low_lines(got, seq)
         say(event="debug", text=f"as written: unheard {base}, cost {base_cost}")
@@ -245,8 +335,10 @@ def main():
             often): both copies share the singing of one, so each is only half sure."""
             near = seq[max(0, p - 3):p] + seq[p + 1:p + 4]
             return any(text_of[q] == text_of[seq[p]] for q in near)
+        pinned = {p for p, _ in anchors(seq)}
         doubtful = sorted((line_score(p), p) for p in range(len(seq))
-                          if squeezed(p) or (repeat_nearby(p) and line_score(p) < 0.55))
+                          if p not in pinned and
+                          (squeezed(p) or (repeat_nearby(p) and line_score(p) < 0.55)))
         worst, wp = doubtful[0] if doubtful else (1.0, None)
         if worst >= 0.6 or len(seq) <= 2:
             break
@@ -382,6 +474,74 @@ def main():
                                       if g[0]["s"] - 0.05 <= x["s"] <= g[-1]["e"])[:200]})
         return sorted(spans_out, key=lambda x: x["start"])
 
+    put_back = []
+    if dropped and heard_words:
+        keep_em = em
+        if unknown:                              # keep singing that isn't in the lyrics free
+            em = em.clone()
+            for a, b, _ in unknown:
+                f0, f1 = max(0, int((a - 0.3) / frame_sec)), int((b + 0.3) / frame_sec) + 1
+                em[f0:f1] = -1e4
+                em[f0:f1, blank] = 0.0
+        for li in list(dropped):
+            want = letters(" ".join(spec["words"][starts[li]:starts[li] + sizes[li]]))
+            if len(want) < 4:
+                continue
+            for u in unsung(got):
+                if u["start"] < 0.0:
+                    continue
+                # the next line may have taken the end of it: look a little past the end too
+                inside = [x for x in heard_words if u["start"] - 0.05 <= x["s"] <= u["end"] + 3]
+                h = letters(" ".join(x["t"] for x in inside))
+                sm = difflib.SequenceMatcher(None, want, h, autojunk=False)
+                if sum(b.size for b in sm.get_matching_blocks()) < 0.7 * len(want):
+                    continue
+                # it starts at the heard word where it matches best (the stretch of singing
+                # can start with other words: "They don't make a sound... All the tiny...")
+                at, best_r = u["start"], -1.0
+                for k in range(len(inside)):
+                    win = letters(" ".join(x["t"] for x in inside[k:k + sizes[li] + 1]))
+                    r = difflib.SequenceMatcher(None, want, win, autojunk=False).ratio()
+                    if r > best_r:
+                        best_r, at = r, inside[k]["s"]
+                if best_r < 0.6:
+                    continue
+                # where it goes: among the lines around that time
+                line_at = []
+                for p in range(len(seq)):
+                    s = span(got, p, seq)
+                    line_at.append(s[0] if s else None)
+                p0 = sum(1 for t in line_at if t is not None and t < at)
+                found_at[li] = max(0.0, at - 0.2)
+                # the speech AI heard it here, so a so-so score is enough; try it just
+                # before and after its neighbour too, and keep what fits the whole song best
+                best = None
+                for p in sorted({max(0, p0 - 1), p0, min(len(seq), p0 + 1)}):
+                    cand = seq[:p] + [li] + seq[p:]
+                    g = align(cand)
+                    s = span(g, p, cand) if g else None
+                    sc = [x for w in s[2] for x in w["score"]] if s else []
+                    say(event="debug", text=f"put back {li} at {p}: span {s and s[:2]} score "
+                        f"{sum(sc) / max(1, len(sc)):.2f} crammed {len(crammed(g, cand)) if g else -1}"
+                        f" vs {len(crammed(got, seq))}")
+                    if not (s and sc and sum(sc) / len(sc) >= 0.3
+                            and (s[1] - s[0]) / len(s[2]) >= 0.2) or len(crammed(g, cand)) > \
+                            len(crammed(got, seq)):
+                        continue
+                    allsc = [x for w in g.values() for x in w["score"]]
+                    fit = sum(allsc) / max(1, len(allsc))
+                    if best is None or fit > best[0]:
+                        best = (fit, cand, g)
+                if best:
+                    say(event="note", text=f"line {li + 1} put back at {round(at, 1)} s, "
+                                           "where it's heard")
+                    seq, got = best[1], best[2]
+                    dropped.remove(li)
+                    put_back.append(li)
+                    break
+                del found_at[li]
+        em = keep_em
+
     out_lines = []
     for p, li in enumerate(seq):
         ws = []
@@ -399,6 +559,10 @@ def main():
         out_lines.append({"line": li, "words": ws})
     Path(spec["out"]).write_text(json.dumps({
         "lines": out_lines, "dropped_lines": dropped, "unsung": unsung(got) if heard else [],
+        "put_back": put_back, "bad_hints": bad_hints + [
+            li for li, h in enumerate(spec.get("hints") or [])
+            if h is not None and li not in bad_hints and li not in dropped and
+            li not in {seq[p] for p, _ in anchors(seq)}],
         "added": [{"lines": n} for _, n in added], "heard_words": len(heard)}), encoding="utf8")
     say(event="done")
 
