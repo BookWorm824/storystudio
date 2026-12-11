@@ -10,10 +10,11 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
-- **Karaoke (1.31.0):** press "Update now", make the karaoke for "Jesus, I Love You" again and
-  check that "Jesus, I love You" now shows at 3:42. If a line is ever skipped or in the wrong
-  place, type the time it's sung in front of it in the lyrics (like `1:47 Jesus, I love You`)
-  and make it again. Tell Claude how it went. (asked 2026-12-11)
+- **Karaoke fix-it page (1.32.0):** press "Update now". After making karaoke, press **Fix the
+  lyrics…** on the finished page (or, for a song made before, open the video or project again
+  and press **Fix those lyrics…** on the karaoke page). Play, click a line that's off, fix it,
+  then **Save and make the lyrics video**. Tell Claude what's awkward or missing. Also check
+  "Jesus, I love You" now shows at 3:42 (1.31.0). (asked 2026-12-11)
 - **Second computer, Claude sign-in:** close and reopen StoryStudio so it updates to 1.30.7.
   Then in Settings either click **Sign in to Claude**, or set **Use** to Automatic or ChatGPT.
   Tell Claude if it still says "Claude isn't signed in". (asked 2026-11-27)
@@ -36,6 +37,10 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Done
 
+- 2026-12-11: 1.32.0: karaoke "Fix the lyrics" page: point and click a line to move it, change
+  its words or line it up again; only the lyrics video is made again (asked: "make the karaoke
+  adjust more interactive... point and click areas that need fixing... not re-run the whole
+  thing").
 - 2026-12-11: 1.31.0: karaoke no longer skips a line it hears sung elsewhere (it puts it back
   where it's sung), and you can type a time in front of any line to show where it goes (also
   works with the lyrics timing list, .srt, .lrc and .vtt files).

@@ -37,30 +37,33 @@ def main():
         return a.reshape(-1, ch)
 
     # 1. the singing voice on its own
-    say(event="separating", device=device)
     vocals16 = None
-    try:
-        from demucs.apply import apply_model
-        from demucs.pretrained import get_model
-        model = get_model("htdemucs").to(device).eval()
-        mix = load(spec["audio"], model.samplerate, 2)
-        wav = torch.from_numpy(mix.T.copy()).float()
-        ref = wav.mean(0)
-        wav = (wav - ref.mean()) / (ref.std() + 1e-8)
-        with torch.no_grad():
-            src = apply_model(model, wav[None].to(device), device=device, split=True,
-                              overlap=0.25, progress=False)[0]
-        src = src * (ref.std() + 1e-8) + ref.mean()
-        v = src[model.sources.index("vocals")].mean(0).cpu().numpy()
-        # to 16 kHz for the speech model
-        n = int(len(v) * 16000 / model.samplerate)
-        vocals16 = np.interp(np.linspace(0, len(v) - 1, n), np.arange(len(v)), v).astype(np.float32)
-        del model, src
-        if device == "cuda":
-            torch.cuda.empty_cache()
-    except Exception as ex:
-        say(event="note", text=f"voice separation skipped: {type(ex).__name__}: {ex}"[:300])
-        vocals16 = load(spec["audio"], 16000, 1)[:, 0]
+    if spec.get("mode") == "emissions":       # the fix-it page: only the letters heard
+        vocals16 = load(spec["vocals"], 16000, 1)[:, 0]
+    else:
+        say(event="separating", device=device)
+        try:
+            from demucs.apply import apply_model
+            from demucs.pretrained import get_model
+            model = get_model("htdemucs").to(device).eval()
+            mix = load(spec["audio"], model.samplerate, 2)
+            wav = torch.from_numpy(mix.T.copy()).float()
+            ref = wav.mean(0)
+            wav = (wav - ref.mean()) / (ref.std() + 1e-8)
+            with torch.no_grad():
+                src = apply_model(model, wav[None].to(device), device=device, split=True,
+                                  overlap=0.25, progress=False)[0]
+            src = src * (ref.std() + 1e-8) + ref.mean()
+            v = src[model.sources.index("vocals")].mean(0).cpu().numpy()
+            # to 16 kHz for the speech model
+            n = int(len(v) * 16000 / model.samplerate)
+            vocals16 = np.interp(np.linspace(0, len(v) - 1, n), np.arange(len(v)), v).astype(np.float32)
+            del model, src
+            if device == "cuda":
+                torch.cuda.empty_cache()
+        except Exception as ex:
+            say(event="note", text=f"voice separation skipped: {type(ex).__name__}: {ex}"[:300])
+            vocals16 = load(spec["audio"], 16000, 1)[:, 0]
     if spec.get("vocals_out"):
         import soundfile as sf
         sf.write(spec["vocals_out"], vocals16, 16000)
@@ -93,6 +96,17 @@ def main():
     vocab = proc.tokenizer.get_vocab()
     blank = vocab.get("<pad>", 0)
     sep = vocab.get("|")
+    if spec.get("em_out"):                        # kept for lining up one line again later
+        try:
+            np.savez_compressed(spec["em_out"], em=em.numpy().astype(np.float16),
+                                frame_sec=np.float64(frame_sec), blank=np.int64(blank),
+                                sep=np.int64(-1 if sep is None else sep),
+                                vocab=np.array(json.dumps(vocab)))
+        except Exception as ex:                   # only the fix-it page needs it
+            say(event="note", text=f"emissions not saved: {ex}"[:200])
+    if spec.get("mode") == "emissions":
+        say(event="done")
+        return
     import torchaudio.functional as F
     tokens = [[vocab[c] for c in w.upper() if c in vocab and c != "|"] for w in spec["words"]]
     sizes = spec.get("lines") or [len(spec["words"])]

@@ -481,12 +481,14 @@ def time_lyrics(st, lines, progress=None, cancel=None):
         raise StoryError("Please paste the song's lyrics first.")
     job = {"models_dir": str(MODELS), "ffmpeg": ffmpeg(), "audio": song, "words": words,
            "out": str(work / "timing.json"), "vocals_out": str(work / "vocals.wav"),
+           "em_out": str(work / "emissions.npz"),
            "lines": [len(l["words"]) for l in lines], "hints": [l.get("at") for l in lines]}
     (work / "job.json").write_text(json.dumps(job), encoding="utf8")
-    try:                                     # never read an earlier run's timings by mistake
-        (work / "timing.json").unlink()
-    except OSError:
-        pass
+    for old in ("timing.json", "emissions.npz", "edit.mp4"):   # never use an earlier run's
+        try:
+            (work / old).unlink()
+        except OSError:
+            pass
     import ss_sounds as S
     proc = subprocess.Popen([S.python_exe(), str(APP_DIR / "ss_karaoke_worker.py"),
                              str(work / "job.json")], stdout=subprocess.PIPE,
@@ -958,17 +960,23 @@ def karaoke_video(st, settings, lines, progress=None, cancel=None):
     say = progress or (lambda f, m: None)
     src = Path(st["video"])
     time_lyrics(st, lines, lambda f, m: say(0.02 + 0.45 * f, m), cancel)
+    return _video_outputs(st, settings, lambda f, m: say(0.47 + 0.53 * f, m), cancel)
+
+
+def _video_outputs(st, settings, progress=None, cancel=None):
+    """The lyrics video and the new MP4, from the timed lines in st["karaoke"]."""
+    say = progress or (lambda f, m: None)
+    src = Path(st["video"])
     od = src.parent / "StoryStudio"
     od.mkdir(parents=True, exist_ok=True)
     name = safe_name(src.stem)
     tag, word = names(settings)
-    overlay = od / f"{name} - {word}.mov"
-    render_overlay(st, overlay, st["fps"], lambda f, m: say(0.47 + 0.3 * f, m), cancel,
-                   settings)
+    overlay = free_name(od / f"{name} - {word}.mov")
+    render_overlay(st, overlay, st["fps"], lambda f, m: say(0.6 * f, m), cancel, settings)
     if cancel and cancel():
         raise StoryError("Stopped.")
     final = free_name(src.with_name(f"{src.stem} ({tag}).mp4"))
-    say(0.78, "Putting the lyrics into your video…")
+    say(0.6, "Putting the lyrics into your video…")
     proc = subprocess.Popen(
         [ffmpeg(), "-y", "-v", "error", "-progress", "pipe:1", "-nostats", "-i", str(src),
          "-i", str(overlay), "-filter_complex",
@@ -983,7 +991,7 @@ def karaoke_video(st, settings, lines, progress=None, cancel=None):
             raise StoryError("Stopped.")
         if line.startswith("out_time_us=") and line.strip()[12:].isdigit():
             t = int(line.strip()[12:]) / 1e6
-            say(0.78 + 0.2 * min(1.0, t / max(1.0, st["duration"])),
+            say(0.6 + 0.38 * min(1.0, t / max(1.0, st["duration"])),
                 f"Putting the lyrics into your video: {fmt_time(t)} of "
                 f"{fmt_time(st['duration'])}")
     err = proc.stderr.read()
@@ -1076,14 +1084,37 @@ def karaoke(st, settings, lyrics_text, progress=None, cancel=None):
             st["picture"] = M.build_picture(seq, Path(st["work"]), lambda f: say(
                 0.01 + 0.1 * f, "Getting the picture ready for the preview…"))
     time_lyrics(st, lines, lambda f, m: say(0.12 + 0.4 * f, m), cancel)
+    return _project_outputs(st, settings, lambda f, m: say(0.52 + 0.48 * f, m), cancel)
+
+
+def make_outputs(st, settings, progress=None, cancel=None):
+    """Everything made from the timed lines again (after fixing them), without timing the
+    song again."""
+    if st.get("video"):
+        return _video_outputs(st, settings, progress, cancel)
+    return _project_outputs(st, settings, progress, cancel)
+
+
+def _project_outputs(st, settings, progress=None, cancel=None):
+    """The lyrics video, its preview and the Premiere project copy, from st["karaoke"]."""
+    import storysound as E
+    say = progress or (lambda f, m: None)
+    seq = E._sequence(st)
+    if not st.get("picture") or not Path(st["picture"]).exists():   # a newer save of the
+        if st.get("export") and Path(st["export"]).exists():       # project since it was timed
+            st["picture"] = st["export"]
+        else:
+            say(0.0, "Getting the picture ready for the preview…")
+            st["picture"] = M.build_picture(seq, Path(st["work"]), lambda f: None)
     od = E.out_dir(st)
     name = safe_name(st["seq_name"])
     tag, word = names(settings)
-    overlay = od / f"{name} - {word}.mov"
-    render_overlay(st, overlay, seq["fps"], lambda f, m: say(0.52 + 0.3 * f, m), cancel,
-                   settings)
-    say(0.83, "Making the preview…")
-    preview = od / f"{name} - {tag} (preview).mp4"
+    overlay = free_name(od / f"{name} - {word}.mov")
+    render_overlay(st, overlay, seq["fps"], lambda f, m: say(0.65 * f, m), cancel, settings)
+    if cancel and cancel():
+        raise StoryError("Stopped.")
+    say(0.66, "Making the preview…")
+    preview = free_name(od / f"{name} - {tag} (preview).mp4")
     song = Path(st["work"]) / "karaoke" / "song.wav"
     from ss_core import probe
     pi = probe(st["picture"])
@@ -1093,7 +1124,7 @@ def karaoke(st, settings, lyrics_text, progress=None, cancel=None):
          "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
          "-c:a", "aac", "-b:a", "256k", "-shortest", str(preview)])
     out = {"preview": str(preview), "folder": str(od), "overlay": str(overlay)}
-    say(0.93, "Adding the lyrics to a copy of your Premiere project…")
+    say(0.86, "Adding the lyrics to a copy of your Premiere project…")
     import ss_prwrite as W
     real = Path(st["project"])
     import storysound as _E

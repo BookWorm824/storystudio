@@ -219,7 +219,17 @@ def project_view():
              st.get("previous", {}).get("stage") in ("karaoke", "feedback", "planned")),
             "previous_feedback": bool(st.get("previous", {}).get("feedback")),
             "previous_audit": bool(st.get("previous", {}).get("audit")),
-            "with_sound": has_sounds(st)}
+            "with_sound": has_sounds(st), "previous_karaoke": had_karaoke(st)}
+
+
+def had_karaoke(st):
+    """The last thing made from this project or video was karaoke: it can be fixed."""
+    try:
+        p = Path(st["work"]) / "state.json"
+        prev = json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
+        return prev.get("mode") == "karaoke" and bool((prev.get("karaoke") or {}).get("lines"))
+    except Exception:
+        return False
 
 
 def shot_lists():
@@ -626,6 +636,7 @@ def api(name, a):
         return {"video": {"name": Path(st["video"]).name, "path": st["video"],
                           "duration": fmt_time(st["duration"]),
                           "size": f"{st['width']}×{st['height']}",
+                          "previous_karaoke": had_karaoke(st),
                           "thumb": media_url(st.get("thumb"))}}
     if name == "pick_story":
         f = native_pick("Choose your story or script",
@@ -729,6 +740,35 @@ def api(name, a):
         est = 40 + st["duration"] * 0.6 + (0 if st.get("picture") else 30)
         return {"job": run_job("Making karaoke lyrics",
                                lambda p, c, ph: K.karaoke(st, s, text, p, c), "done", [est])}
+    # --- the karaoke fix-it page: fix one line at a time, then make only the lyrics video
+    if name == "kedit_open":
+        import ss_kedit as KE
+        st = S.st
+        if st and not (st.get("karaoke") or {}).get("lines") and had_karaoke(st):
+            prev = E.load(st["work"])                 # the karaoke made last time
+            prev["thumb"] = st.get("thumb")
+            S.st = st = prev
+        KE._check(st)
+        if not KE.ready(st):
+            return {"job": run_job("Getting the lyrics ready to fix",
+                                   lambda p, c, ph: KE.prepare(st, p, c), "kedit",
+                                   [20 + st["duration"] * 0.15])}
+        return {"kedit": KE.view(st, choices(), media_url)}
+    if name == "kedit_line":
+        import ss_kedit as KE
+        words = a.get("words") or KE.words_of(a.get("text", ""))
+        return {"words": KE.align_line(S.st, words, a.get("t0", 0), a.get("t1", 0))}
+    if name == "kedit_save":
+        import ss_kedit as KE
+        st, s = S.st, choices()
+        if S.job and not S.job.done:
+            raise StoryError("StoryStudio is already working on something. Save when it has "
+                             "finished.")
+        KE.save(st, a.get("lines"), a.get("left"))
+        fresh_copy(st)
+        est = 20 + st["duration"] * 0.35
+        return {"job": run_job("Making the lyrics video again",
+                               lambda p, c, ph: KE.remake(st, s, p, c), "done", [est])}
     # --- script builder (no Premiere project needed) ---------------------------------
     if name == "guide":
         import ss_craft

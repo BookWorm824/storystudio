@@ -1,5 +1,5 @@
 {
-  "version": "1.31.0",
+  "version": "1.32.0",
   "files": [
     "StoryStudio.pyw",
     "storysound.py",
@@ -35,7 +35,8 @@
     "ss_audio_template.xml",
     "ss_audit.py",
     "ss_change.py",
-    "ss_lyricfilm.py"
+    "ss_lyricfilm.py",
+    "ss_kedit.py"
   ],
-  "notes": "Karaoke no longer skips a line it hears sung somewhere else: it puts the line where it's sung. To show it where a line goes, type the time in front of the line in the lyrics (like 1:47 Jesus, I love You), or load the lyrics timing list it made and correct the times."
+  "notes": "New \"Fix the lyrics\" page for karaoke: play the song, click a line that's off, and move it, change its words or line it up again. Only the lyrics video is made again, in about half a minute."
 }
