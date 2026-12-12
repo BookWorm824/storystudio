@@ -21,9 +21,11 @@ from ss_core import StoryError, log
 DEFAULT = "hailuo23"
 MAKERS = {
     "hailuo23": {"name": "Hailuo 2.3", "full": "MiniMax Hailuo 2.3", "end": False,
-                 "brackets": True, "sound": False, "lengths": [6, 10], "limit": 2000,
+                 "end_via": "hailuo02", "brackets": True, "sound": False, "lengths": [6, 10],
+                 "limit": 2000,
                  "how": "Camera moves go in [brackets] at the end. It makes 6 or 10 second "
-                        "clips and can't use an end picture (Hailuo 02 can)."},
+                        "clips. It can't use an end picture, so a shot with one is made in "
+                        "Hailuo 02 instead, with the same prompt."},
     "hailuo02": {"name": "Hailuo 02", "full": "MiniMax Hailuo 02", "end": True,
                  "brackets": True, "sound": False, "lengths": [6, 10], "limit": 2000,
                  "how": "Camera moves go in [brackets] at the end. It makes 6 or 10 second "

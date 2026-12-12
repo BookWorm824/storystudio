@@ -1639,7 +1639,7 @@ function renderScript() {
       ${shotFiles(s)}
       ${s.picture_prompt ? promptBox("Text-to-image prompt", "ChatGPT / Nano Banana", s.picture_prompt, {which:"picture", n:s.n}) : ""}
       ${s.edit_prompt ? `<details style="margin-top:8px"><summary class="sub" style="cursor:pointer;margin:0">Is the place changing from picture to picture? Edit shot ${s.edit_from}'s picture instead</summary>${promptBox("Same-place prompt", `attach shot ${s.edit_from}'s picture`, s.edit_prompt, null)}</details>` : ""}
-      ${s.minimax_prompt ? promptBox("Image-to-video prompt", `${esc((makerInfo(r.maker) || {name: "MiniMax"}).name)} · ${r.clip}-second clip${ty && s.trim ? ` · keep about ${s.trim} s` : ""}`, s.minimax_prompt, {which:"motion", n:s.n}) : ""}
+      ${s.minimax_prompt ? promptBox("Image-to-video prompt", `${esc(shotMakerName(r, s))} · ${r.clip}-second clip${ty && s.trim ? ` · keep about ${s.trim} s` : ""}`, s.minimax_prompt, {which:"motion", n:s.n}) : ""}
       ${s.minimax_prompt ? endBox(r, s) : ""}</div>`;
   }).join("");
   $("#view").innerHTML = `
@@ -2239,7 +2239,8 @@ function makerCard(r) {
   if (r.placed || !MAKERS || !MAKERS.length) return "";
   const mk = makerInfo(r.maker), ends = r.shots.filter(s => s.end_prompt).length;
   const note = makerLengthNote(r, mk);
-  const endsBlock = mk && mk.end ? `<div class="krow" style="margin-top:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1;min-width:260px"><b>End pictures</b><div class="sub" style="margin:2px 0 0">For shots that must finish in an exact spot (going through a door, handing something over), a second picture tells ${esc(mk.name)} where to land. Make it by editing the shot's picture, then give it to ${esc(mk.name)} as the end (last) frame.${ends ? ` <b>${ends} shot${ends === 1 ? " has" : "s have"} one.</b>` : ""}</div></div>
+  const via = mk && mk.end_via ? makerInfo(mk.end_via) : null, endMaker = via || mk;
+  const endsBlock = mk && (mk.end || via) ? `<div class="krow" style="margin-top:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1;min-width:260px"><b>End pictures</b><div class="sub" style="margin:2px 0 0">For shots that must finish in an exact spot (going through a door, handing something over), a second picture tells the video maker where to land. Make it by editing the shot's picture, then give it to ${esc(endMaker.name)} as the end (last) frame.${via ? ` ${esc(mk.name)} can't use an end picture, so make just those shots in ${esc(via.name)}: the video prompt is the same.` : ""}${ends ? ` <b>${ends} shot${ends === 1 ? " has" : "s have"} one.</b>` : ""}</div></div>
       <button class="btn" onclick="sbEnds(this)">${r.ends_checked ? "Look again for shots that need one" : "Find shots that need an end picture"}</button></div>`
     : ends ? `<div class="sub" style="margin:12px 0 0">${ends} shot${ends === 1 ? " has" : "s have"} an end picture, but ${esc(mk ? mk.name : "this video maker")} can't use one. Hailuo 02, Hailuo 3, Kling 3 and Veo 3.1 can.</div>` : "";
   return `<div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:flex-start">
@@ -2247,11 +2248,16 @@ function makerCard(r) {
       <select class="pill" aria-label="Video maker" onchange="sbMakerSet(this.value, this)">${MAKERS.map(m => `<option value="${m.id}" ${m.id === (mk && mk.id) ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></div>
     ${note ? `<div class="banner" style="margin-top:12px">${esc(note)}</div>` : ""}${endsBlock}</div>`;
 }
+function shotMakerName(r, s) {          // Hailuo 2.3 lists make end-picture shots in Hailuo 02
+  const mk = makerInfo(r.maker); if (!mk) return "MiniMax";
+  const via = mk.end_via && s.end_prompt && !r.placed ? makerInfo(mk.end_via) : null;
+  return via ? `${via.name} (it has an end picture)` : mk.name;
+}
 function endBox(r, s) {
-  const mk = makerInfo(r.maker);
-  if (r.placed || !mk || !mk.end) return "";
+  const mk = makerInfo(r.maker), via = mk && mk.end_via ? makerInfo(mk.end_via) : null;
+  if (r.placed || !mk || !(mk.end || via)) return "";
   if (!s.end_prompt) return `<div class="row" style="margin-top:8px"><button class="btn small ghost" onclick="sbEndOne(${s.n}, this)">+ End picture for this shot</button></div>`;
-  return promptBox("End picture", `attach shot ${esc(s.label || s.n)}'s picture${s.end_why ? " · " + esc(s.end_why) : ""}`, s.end_prompt, {which: "end", n: s.n}) +
+  return promptBox("End picture", `attach shot ${esc(s.label || s.n)}'s picture${s.end_why ? " · " + esc(s.end_why) : ""}${via ? ` · make this shot in ${esc(via.name)}` : ""}`, s.end_prompt, {which: "end", n: s.n}) +
     `<div class="row" style="margin-top:4px;justify-content:flex-end"><button class="btn small ghost" onclick="sbEndRemove(${s.n})">Take the end picture out</button></div>`;
 }
 function sbKeepRender(fresh) {

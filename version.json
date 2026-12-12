@@ -1,5 +1,5 @@
 {
-  "version": "1.34.0",
+  "version": "1.34.1",
   "files": [
     "StoryStudio.pyw",
     "storysound.py",
@@ -40,5 +40,5 @@
     "ss_makers.py",
     "ss_youtube.py"
   ],
-  "notes": "Shot lists now write their video prompts for the video maker you use (Hailuo 2.3, Hailuo 02, Hailuo 3, Kling 3 or Veo 3.1), can add end pictures for shots that must finish in an exact spot, and there's a new YouTube upload helper: title, description, tags, chapters, the right settings, and a thumbnail check."
+  "notes": "Hailuo 2.3 shot lists can now have end pictures too: those shots are marked "make this shot in Hailuo 02" (same video prompt), and all the others stay Hailuo 2.3."
 }

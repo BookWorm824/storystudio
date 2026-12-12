@@ -1447,7 +1447,9 @@ def placed_text(r):
         if s.get("minimax_prompt"):
             L.append(f"  Image-to-video prompt ({_maker_name(r)}): " + s["minimax_prompt"])
         if s.get("end_prompt"):
-            L.append("  End picture (attach this shot's picture and paste): " + s["end_prompt"])
+            via = _end_via(r)
+            L.append("  End picture (attach this shot's picture and paste"
+                     + (f"; make this shot in {via}" if via else "") + "): " + s["end_prompt"])
         L.append("")
     return chr(10).join(L)
 
@@ -1455,6 +1457,14 @@ def placed_text(r):
 def _maker_name(r):
     import ss_makers as M
     return M.MAKERS[M.maker_of(r)]["full"]
+
+
+def _end_via(r):
+    """The maker to use for shots with an end picture when the chosen one can't (Hailuo 2.3 ->
+    Hailuo 02), or ""."""
+    import ss_makers as M
+    via = M.MAKERS[M.maker_of(r)].get("end_via")
+    return M.MAKERS[via]["full"] if via else ""
 
 
 def as_text(r):
@@ -1537,9 +1547,11 @@ def as_text(r):
               f"  Image-to-video prompt ({_maker_name(r)}, {r['clip']}-second clip):",
               "  " + s["minimax_prompt"].replace("\n", "\n  "), ""]
         if s.get("end_prompt"):
+            via = _end_via(r)
             L += [f"  End picture ({s.get('end_why') or 'where the clip must finish'}): attach "
-                  "this shot's picture and paste, then give the result to the video maker as "
-                  "the end (last) frame:", "  " + s["end_prompt"], ""]
+                  "this shot's picture and paste, then give the result to "
+                  + (f"{via} (same video prompt)" if via else "the video maker")
+                  + " as the end (last) frame:", "  " + s["end_prompt"], ""]
     L += ["", "TIPS", "-" * 60,
           "- Attach each character's picture to every shot they're in, so they stay the same.",
           "- Each image-to-video prompt is one continuous clip: no cuts inside a clip.",
