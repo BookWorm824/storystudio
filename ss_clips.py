@@ -300,6 +300,20 @@ def check(r, folder, progress=None, cancel=None, again=False, per_request=5, wor
                     c["new_prompt"] = (a.get("new_prompt") or "").strip()
                     c["redo"] = a.get("redo") or ("picture" if f["kind"] == "picture"
                                                   else "clip")
+                    if c["redo"] == "clip" and c["new_prompt"]:
+                        import ss_makers as MK        # in the chosen video maker's own form
+                        c["maker"] = MK.maker_of(r)
+                        if not MK.MAKERS[c["maker"]]["brackets"]:
+                            import ss_script as SB
+                            br = re.search(r"\[([^\]]*)\]\s*$", c["new_prompt"])
+                            cams = [x.strip() for x in re.sub(r"^\s*camera\s*:", "", br.group(1),
+                                                              flags=re.I).split(",")] if br else []
+                            cams = [x for x in cams if x in SB.CAMERA][:2]
+                            shot = dict(s, motion=re.sub(r"\s*\[[^\]]*\]\s*$", "",
+                                                         c["new_prompt"]))
+                            if cams:
+                                shot.update(camera=cams[0], camera2=cams[1] if len(cams) > 1 else "")
+                            c["new_prompt"] = MK.prompt(shot, r)
                 f["check"] = c
             done[0] += 1
             say(0.1 + 0.85 * done[0] / max(1, len(groups)),

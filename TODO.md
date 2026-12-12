@@ -10,10 +10,11 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
-- **Pick the next new features (asked 2026-12-12, "research features that aid in movie making"):**
-  the ideas are in `research/AI movie making ideas (2026-12).md`. Say which to build first.
-  Claude's suggestion: prompts for the video maker you use (incl. Hailuo 3), the end-picture
-  helper, and the YouTube upload helper.
+- **New features (1.34.0):** press "Update now". In a shot list, choose your **Video maker** at
+  the top (Hailuo 2.3, Hailuo 02, Hailuo 3, Kling 3 or Veo 3.1); for makers that can use an end
+  picture, press **Find shots that need an end picture**. When a video is finished, open the
+  **YouTube upload helper** (in the shot list, or under Share for a Premiere project). Tell
+  Claude which video maker you use most, and how the prompts and YouTube details come out.
 - **New menu (1.33.0):** press "Update now" and try the menu on the left; say if anything is hard
   to find or missing.
 
@@ -43,6 +44,11 @@ section. (This page is public on GitHub: no keys, emails or names.)
   keeps only the first.
 
 ## Done
+
+- 2026-12-12: 1.34.0: "Your top three": prompts for the video maker you use (Hailuo 2.3 / 02 /
+  3, Kling 3, Veo 3.1), end pictures for shots that must finish in an exact spot, and a YouTube
+  upload helper (titles, description with chapters and lyrics, tags, made-for-kids and AI
+  settings, thumbnail check).
 
 - 2026-12-12: 1.33.0: "improve navigation": a menu on the left with every tool for the open
   video, recent projects and shot lists, a "you are here" trail, and tools that open on their

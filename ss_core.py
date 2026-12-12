@@ -320,6 +320,8 @@ def find_story(near, title=""):
 def documents_dir():
     """The Documents folder the user really sees (often OneDrive\\Documents, not the old
     local C:\\Users\\<name>\\Documents)."""
+    if os.environ.get("STORYSTUDIO_DOCS"):        # tests: keep made files out of the real one
+        return os.environ["STORYSTUDIO_DOCS"]
     if os.name == "nt":
         try:
             import ctypes

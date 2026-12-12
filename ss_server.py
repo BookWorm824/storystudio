@@ -62,6 +62,7 @@ class State:
         self.st = None                  # the engine's run state (dict)
         self.job = None                 # current background job
         self.sb = None                  # the last shot list from the script builder
+        self.yt = None                  # the YouTube upload helper on screen
         self.asking = 0                 # slow AI questions being answered right now
         self.restart = False            # set after an update: start the new version
         self.last_ping = time.time()
@@ -69,14 +70,15 @@ class State:
 
 
 S = State()
-SLOW_ASKS = {"sb_redo", "sb_brainstorm", "sb_cast", "sb_talk"}
+SLOW_ASKS = {"sb_redo", "sb_brainstorm", "sb_cast", "sb_talk", "sb_end", "yt_thumb"}
 PICK_LOCK = threading.Lock()            # one Windows file window at a time
 # never wait behind other actions: quick status calls, and file pickers (a Windows file window
 # left open must not freeze the rest of StoryStudio)
 NO_LOCK = {"job", "ping", "stop", "sb_clips_pick", "guide", "place_folder", "place_sound",
            "place_voices", "client_error", "update_check", "problem_report",
            "sb_pick_text", "sb_pick_song",
-           "pick_lyrics", "sb_open", "sb_result", "sb_styles", "sb_style_pics"}
+           "pick_lyrics", "sb_open", "sb_result", "sb_styles", "sb_style_pics",
+           "yt_thumb_pick", "yt_result"}
 
 
 def recent_add(path):
@@ -775,8 +777,10 @@ def api(name, a):
         return {"lessons": [{"title": t, "text": x} for t, x in ss_craft.LESSONS]}
     if name == "sb_styles":
         import ss_script as SB
+        import ss_makers as MK
         return {"styles": SB.styles()["styles"], "aspects": list(SB.ASPECTS),
-                "recent": SB.recent()}
+                "recent": SB.recent(), "makers": MK.menu(),
+                "maker": S.settings.get("video_maker") or MK.DEFAULT}
     if name == "sb_style_pics":
         f = Path(__file__).with_name("ss_style_pics.json")
         try:
@@ -832,6 +836,10 @@ def api(name, a):
             secs, clip = float(spec.get("song_seconds") or 0), int(spec.get("clip") or 8)
         shots = secs / clip * (1 + SB.EXTRA)
         est = 70 + 65 * math.ceil(max(1, shots) / 24)
+
+        if spec.get("maker"):
+            S.settings["video_maker"] = spec["maker"]
+            core.save_settings(S.settings)
 
         def work(progress, cancel, phase):
             S.sb = SB.build(spec, progress, cancel)
@@ -940,6 +948,9 @@ def api(name, a):
                              "script builder, then try once more.")
         which, n, note = a.get("which", "picture"), a.get("n", 0), a.get("note", "")
         log("script builder: new version", which, n, repr(note)[:200])
+        if which == "end":                         # a shot's end picture
+            import ss_makers as MK
+            return {"shot": MK.end_picture(S.sb, n, note)}
         if which == "character":                   # also updates every shot they're in
             r = S.sb
             c = r["characters"][int(n)]
@@ -953,6 +964,74 @@ def api(name, a):
         out = SB.redo(S.sb, n, which, note)
         log("script builder: new version done", which, n)
         return out
+    if name in ("sb_maker", "sb_ends", "sb_end", "sb_end_remove"):
+        import ss_makers as MK
+        if not S.sb:
+            raise StoryError("The shot list isn't open any more. Open it again, then try once "
+                             "more.")
+        if name == "sb_maker":
+            out = MK.set_maker(S.sb, a.get("maker", ""))
+            S.settings["video_maker"] = out["maker"]
+            core.save_settings(S.settings)
+            return out
+        if name == "sb_end":
+            return MK.end_picture(S.sb, a.get("n", 0), a.get("note", ""))
+        if name == "sb_end_remove":
+            return MK.remove_end(S.sb, a.get("n", 0))
+        r = S.sb
+        n = sum(1 for x in r.get("shots", []) if not x.get("end_prompt"))
+
+        def work(progress, cancel, phase):
+            MK.end_pictures(r, progress, cancel)
+        return {"job": run_job("Finding shots that need an end picture", work, "script",
+                               [30 + 25 * (n // 30)])}
+    if name == "yt_open":
+        import ss_youtube as YT
+        if a.get("from") == "project":
+            if not S.st:
+                raise StoryError("Open your Premiere project first.")
+            fresh_copy(S.st)                         # as last saved in Premiere
+            name_ = Path(S.st["project"]).stem
+            src = YT.source_from_project(S.st)
+            sl = YT.find_shotlist(src["title"]) or YT.find_shotlist(name_)
+            if sl:
+                src = YT.source_from_project(S.st, sl)
+        else:
+            if not S.sb:
+                raise StoryError("The shot list isn't open any more. Open it again, then try "
+                                 "once more.")
+            src = YT.source_from_shotlist(S.sb)
+        old = None if a.get("fresh") else YT.load(src["title"])
+        if old:
+            S.yt = old
+            return {"youtube": old}
+
+        def work(progress, cancel, phase):
+            S.yt = YT.make(src, progress)
+        return {"job": run_job("Writing your YouTube details", work, "youtube", [45])}
+    if name == "yt_result":
+        return {"youtube": S.yt}
+    if name == "yt_ai_line":
+        import ss_youtube as YT
+        if not S.yt:
+            raise StoryError("Open the YouTube helper again, then try once more.")
+        return {"youtube": YT.set_ai_line(S.yt, bool(a.get("keep")))}
+    if name == "yt_thumb_pick":
+        f = native_pick("Choose your thumbnail picture",
+                        [("Pictures", "*.jpg *.jpeg *.png *.webp"), ("All files", "*.*")],
+                        S.settings.get("last_thumb_folder"))
+        if f:
+            S.settings["last_thumb_folder"] = str(Path(f).parent)
+            core.save_settings(S.settings)
+        return {"path": f or ""}
+    if name == "yt_thumb":
+        import ss_youtube as YT
+        if not S.yt:
+            raise StoryError("Open the YouTube helper again, then try once more.")
+        if not a.get("path") or not os.path.exists(a["path"]):
+            raise StoryError("That picture isn't there any more.")
+        YT.check_thumbnail(S.yt, a["path"])
+        return {"youtube": S.yt}
     if name == "sb_open":
         import ss_script as SB
         log("script builder: open", a.get("path", ""))

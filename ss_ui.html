@@ -428,7 +428,7 @@ async function openGuide() {
     ["Make your characters first", `In the shot list, each character has a <b>Character prompt</b>. Make that picture in ChatGPT or Nano Banana and save it with the character's name, like <b>Biscuit.png</b>. Then open “two more pictures to make” and make the expressions and the front, side and back pictures from it. These keep the character the same in every shot.` + lists],
     ["Make the picture for every shot", `Paste each shot's <b>Text-to-image prompt</b> and attach the character's picture every time. For the second and later shots in the same place, use the same-place prompt under it and attach the first shot's picture, so the room doesn't change. Save them as <b>shot 1.png</b>, <b>shot 2.png</b> and so on.`],
     ["Check the pictures before you pay for video", `In the shot list press <b>Choose the folder and check them</b>. StoryStudio tells you which pictures are good and gives you new wording for the ones that aren't. Fixing a picture is cheap; a clip made from a bad picture is wasted.`],
-    ["Make the clips", `In MiniMax, upload the shot's picture and paste its <b>Image-to-video prompt</b> (keep the camera words in [brackets]). Save each as <b>shot 1.mp4</b>; a second try is <b>shot 1b.mp4</b>. Two or three tries for a shot is normal.`],
+    ["Make the clips", `In your video maker (MiniMax Hailuo, Kling or Veo: choose which one at the top of the shot list), upload the shot's picture and paste its <b>Image-to-video prompt</b> (keep any camera words in [brackets]). If the shot has an <b>End picture</b>, make that picture too and add it as the end frame. Save each as <b>shot 1.mp4</b>; a second try is <b>shot 1b.mp4</b>. Two or three tries for a shot is normal.`],
     ["Check the clips", `Press <b>Check the new ones</b>. For each clip StoryStudio says: keep it, use only these seconds, or make it again with this new wording. It also checks that the shots match each other, and tells you when one faces the wrong way.`],
     ["Put it together in Premiere", `In the shot list press <b>Build the rough cut</b>. StoryStudio makes a timeline with every shot in order, each clip already cut to its good seconds and set to its speed. In Premiere click File, then Import, and choose the rough cut file. Shots cut straight from one to the next; save fades for when time passes. Don't worry about exact timing yet.`],
     ["Fix the timing", `Open the project in StoryStudio, click <b>Timing and pacing</b> and choose Silent cartoon. Then press <b>Make these changes for me</b>: StoryStudio trims, speeds up and tightens the shots in a copy ending in “(retimed)”.` + go("Open my Premiere project", "pickProject()")],
@@ -516,6 +516,10 @@ function renderHome() {
     <h3 class="tgroup">Lyrics</h3>
     <div class="tasks">
       ${pickTask("karaoke","mic","#2a2142","#c9a7ff","Karaoke lyrics","Paste the lyrics; every word lights up as it's sung.","setupKaraoke()")}
+    </div>
+    <h3 class="tgroup">Share</h3>
+    <div class="tasks">
+      ${task("play","#3a1a1a","#ff6b6b","YouTube upload helper","The title, description, tags and chapters to paste into YouTube, the right “made for kids” and AI settings, and a check of your thumbnail.","openYoutube('project')")}
     </div>`}
     <div id="setup"></div>`;
   if (MULTI && PICK.length) renderPlan();
@@ -1182,7 +1186,8 @@ let SBT = [];                         // the shot types: code, name, purpose, at
 let PICS = null;                      // sample pictures for the default styles
 async function openBuilder() {
   const fresh = await api("sb_styles");          // re-read every time, so new lists show up
-  if (SBD) SBD.recent = fresh.recent; else SBD = fresh;
+  if (SBD) { SBD.recent = fresh.recent; SBD.makers = fresh.makers; SBD.maker = SBD.maker || fresh.maker; } else SBD = fresh;
+  MAKERS = fresh.makers || MAKERS;
   if (!PICS) api("sb_style_pics").then(j => { PICS = j.pics || {}; if ($("#stylegrid")) { const y = $("main").scrollTop; renderBuilder(); $("main").scrollTop = y; } }).catch(() => {});
   if (!SBS.style_id && SBD.styles.length) SBS.style_id = (SBD.styles.find(s => !s.mine) || SBD.styles[0]).id;
   renderBuilder(true);
@@ -1261,9 +1266,13 @@ function renderBuilder(top) {
         </div></details>
       ${chosen ? stylePreview(chosen) : ""}`));
     steps.push(sbStep(n++, "Picture shape", `<div class="seg">${SBD.aspects.map(a => `<button class="${SBS.aspect===a?"on":""}" onclick="sbSet('aspect','${a}',true)">${a}</button>`).join("")}</div>`, "16:9 is the usual YouTube shape."));
+    if (SBD.makers && SBD.makers.length) {
+      const mk = SBD.makers.find(m => m.id === sbMaker()) || SBD.makers[0];
+      steps.push(sbStep(n++, "Video maker", `<div class="seg">${SBD.makers.map(m => `<button class="${mk.id === m.id ? "on" : ""}" onclick="sbSetKeep('maker','${m.id}')">${esc(m.name)}</button>`).join("")}</div><div class="sub" style="margin:10px 0 0">${esc(mk.how)}</div>`, "Where you'll turn the pictures into clips. The video prompts are written for it, and you can switch later in the shot list."));
+    }
   }
   $("#view").innerHTML = `
-    <div class="rhead" id="sbpage"><div><h1>Script builder</h1><div class="sub" style="margin:0">Turns lyrics, a story or a cartoon idea into a shot list with a picture prompt and a MiniMax prompt for every shot.</div></div>
+    <div class="rhead" id="sbpage"><div><h1>Script builder</h1><div class="sub" style="margin:0">Turns lyrics, a story or a cartoon idea into a shot list with a picture prompt and a video prompt for every shot.</div></div>
     ${H.ai && H.ai.name ? `<div class="row" style="gap:8px"><span class="chip">${esc(H.ai.name)}${H.ai.model_name ? " · " + esc(H.ai.model_name) : ""}</span><button class="btn small ghost" onclick="openSettings()">Change</button></div>` : ""}
 </div>
     ${SBD.recent.length ? `<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 10px">Your shot lists</h2>${pastLists()}</div>` : ""}
@@ -1328,7 +1337,7 @@ async function sbStart() {
   if (SBS.kind === "music" && !(songSeconds(SBS.song) >= 5)) return toast("Enter how long the song is, for example 3:15.", true);
   if (SBS.kind === "cartoon" && !(songSeconds(SBS.cartoonLen) >= 15)) return toast("Enter how long the cartoon should be, for example 1:30.", true);
   if (!SBS.style_id) return toast("Choose an art style.", true);
-  const spec = Object.assign(sbSpec(), {style_id:SBS.style_id, aspect:SBS.aspect, wording:SBS.wording, style_len:SBS.style_len,
+  const spec = Object.assign(sbSpec(), {style_id:SBS.style_id, aspect:SBS.aspect, wording:SBS.wording, style_len:SBS.style_len, maker:sbMaker(),
                                         agreed: sbTalkFits() ? SBS.talk.plan : ""});
   const j = await api("sb_start", spec);
   watchJob(j.job);
@@ -1450,7 +1459,7 @@ function shotFiles(s) {
   if (c.problems && c.problems.length && c.verdict === "make again") line += ` (${c.problems.map(esc).join("; ")})`;
   const failed = (s.files || []).filter(x => x.kind === "clip" && x.check && x.check.verdict === "make again").length;
   if (failed >= 3 && c.verdict === "make again") line += `<br><b>${failed} tries haven't worked.</b> When a shot keeps going wrong it's usually the shot, not you: press “Different shot” on the picture prompt for a simpler idea, or show it as two shots with a cut between.`;
-  return `<div class="purpose">${line}</div>` + (c.verdict === "make again" && c.new_prompt ? promptBox(c.redo === "picture" ? "Paste this to make the picture again" : "Paste this to make the clip again", c.redo === "picture" ? "ChatGPT / Nano Banana" : "MiniMax", c.redo === "picture" ? c.new_prompt : c.new_prompt + (/\[[^\]]+\]\s*$/.test(c.new_prompt) ? "" : ` [${s.camera}${s.camera2 ? "," + s.camera2 : ""}]`), null) : "");
+  return `<div class="purpose">${line}</div>` + (c.verdict === "make again" && c.new_prompt ? promptBox(c.redo === "picture" ? "Paste this to make the picture again" : "Paste this to make the clip again", c.redo === "picture" ? "ChatGPT / Nano Banana" : esc((makerInfo(SBR && SBR.maker) || {name: "MiniMax"}).name), c.redo === "picture" || (makerInfo(SBR && SBR.maker) && !makerInfo(SBR && SBR.maker).brackets) || (c.maker && makerInfo(c.maker) && !makerInfo(c.maker).brackets) ? c.new_prompt : c.new_prompt + (/\[[^\]]+\]\s*$/.test(c.new_prompt) ? "" : ` [${s.camera}${s.camera2 ? "," + s.camera2 : ""}]`), null) : "");
 }
 // a shot list made from finished clips: the timeline comes first, checking is an extra
 function placedCards(r) {
@@ -1601,6 +1610,7 @@ async function sbSetType(n, code, sel) {        // a new type: both prompts agai
 }
 function renderScript() {
   const r = SBR; if (!r) return openBuilder();
+  if (!MAKERS) ensureMakers().then(() => { if (PAGE === "script" && SBR === r) sbKeepRender(); });
   PAGE = "script";
   PB = [];
   const types = sbTypeCounts(r);
@@ -1629,7 +1639,8 @@ function renderScript() {
       ${shotFiles(s)}
       ${s.picture_prompt ? promptBox("Text-to-image prompt", "ChatGPT / Nano Banana", s.picture_prompt, {which:"picture", n:s.n}) : ""}
       ${s.edit_prompt ? `<details style="margin-top:8px"><summary class="sub" style="cursor:pointer;margin:0">Is the place changing from picture to picture? Edit shot ${s.edit_from}'s picture instead</summary>${promptBox("Same-place prompt", `attach shot ${s.edit_from}'s picture`, s.edit_prompt, null)}</details>` : ""}
-      ${s.minimax_prompt ? promptBox("Image-to-video prompt", `MiniMax · ${r.clip}-second clip${ty && s.trim ? ` · keep about ${s.trim} s` : ""}`, s.minimax_prompt, {which:"motion", n:s.n}) : ""}</div>`;
+      ${s.minimax_prompt ? promptBox("Image-to-video prompt", `${esc((makerInfo(r.maker) || {name: "MiniMax"}).name)} · ${r.clip}-second clip${ty && s.trim ? ` · keep about ${s.trim} s` : ""}`, s.minimax_prompt, {which:"motion", n:s.n}) : ""}
+      ${s.minimax_prompt ? endBox(r, s) : ""}</div>`;
   }).join("");
   $("#view").innerHTML = `
     <div class="rhead"><div><h1>${esc(r.title)}</h1><div class="sub" style="margin:0">${esc(r.summary)}</div></div>
@@ -1639,7 +1650,9 @@ function renderScript() {
     ${(r.place_notes || []).map(x => `<div class="banner">${esc(x)}</div>`).join("")}
     ${r.approach ? `<div class="banner"><b>The plan:</b> ${esc(r.approach)}</div>` : ""}
     ${r.visual_rules ? `<div class="banner">${esc(r.visual_rules)}</div>` : ""}
+    ${makerCard(r)}
     ${top ? `<div class="toplist">${top}</div>` : ""}
+    ${r.placed ? "" : `<div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">YouTube upload helper</h2><div class="sub" style="margin:0">When the video is finished: the title, description, tags and chapters to paste into YouTube, the right “made for kids” and AI settings, and a check of your thumbnail.</div></div><button class="btn" onclick="openYoutube('shotlist')">Open the YouTube helper</button></div></div>`}
     ${chars}
     ${clipsCard(r)}
     <h2 style="margin-top:26px">Shots</h2>
@@ -1651,7 +1664,7 @@ function pbRedo(i) {
   const r = PB[i].redo, ch = r.which === "character" ? SBR.characters[r.n] : null;
   const pic = r.which === "picture";
   modal(`<h2>${pic ? "A different shot" : "New version"}</h2><div class="sub" style="margin:0">${pic ? "What would you like instead? Leave it empty and you'll get a different shot for the same words, with a new MiniMax prompt to match." : "What would you like changed? Leave it empty for a fresh take."}${ch ? ` This gives ${esc(ch.name)} a new look and updates ${esc(ch.name)} in every shot too.` : ""}</div>
-    <input type="text" id="redonote" placeholder="${ch ? "For example: give her a green coat and longer hair…" : pic ? "For example: a grandpa and grandson fishing, wider, more nature…" : "For example: slower camera, she waves…"}" onkeydown="if(event.key==='Enter')doRedo(${i})">
+    <input type="text" id="redonote" placeholder="${ch ? "For example: give her a green coat and longer hair…" : pic ? "For example: a grandpa and grandson fishing, wider, more nature…" : r.which === "end" ? "For example: she ends inside the doorway, facing us…" : "For example: slower camera, she waves…"}" onkeydown="if(event.key==='Enter')doRedo(${i})">
     <div class="footerbar"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="doRedo(${i})">Write a new one</button></div>`);
   setTimeout(() => $("#redonote").focus(), 50);
 }
@@ -1709,11 +1722,12 @@ function watchJob(first) {
     draw(j);
     if (j.done) {
       clearInterval(polling); polling = null;
-      if (j.failed) { if (j.error === "Stopped.") toast(j.error, true); else setTimeout(() => showProblem(j.error), 50); if (CHAIN) { CHAIN = null; chainBar("<span>The plan stopped because a step didn't finish. Everything done before it is saved.</span>"); } if (j.then === "audit" && A && j.title === "Looking at what you said") { renderAudit(); return; } if (j.then === "fb_prompts" && F) { fbKeep(); return; } if (j.then === "change_sound" && P) { renderHome(); setupChange(); return; } goHome(); return; }
+      if (j.failed) { if (j.error === "Stopped.") toast(j.error, true); else setTimeout(() => showProblem(j.error), 50); if (CHAIN) { CHAIN = null; chainBar("<span>The plan stopped because a step didn't finish. Everything done before it is saved.</span>"); } if (j.then === "audit" && A && j.title === "Looking at what you said") { renderAudit(); return; } if (j.then === "fb_prompts" && F) { fbKeep(); return; } if (j.then === "change_sound" && P) { renderHome(); setupChange(); return; } if (j.then === "youtube") { ytBack(); return; } if (j.then === "script" && SBR && j.title.startsWith("Finding")) { renderScript(); return; } goHome(); return; }
       if (j.then === "fb_prompts") { F = (await api("feedback")).feedback; fbFilter = "redo"; fbKeep(); toast("The new prompts are under each note"); return; }
       if (j.then === "review") { R = (await api("review")).review; filter = ""; renderReview(); }
       else if (j.then === "done") renderDone();
       else if (j.then === "kedit") openKedit();
+      else if (j.then === "youtube") { YT = (await api("yt_result")).youtube; renderYoutube(); $("main").scrollTop = 0; }
       else if (j.then === "home") { const tools = j.title.startsWith("Getting"); await goHome(); if (!tools) openSettings(); else toast("StoryStudio is ready"); }
       else if (j.then === "script") { const k = await api("sb_result"); SBR = k.result; SBT = k.shot_types || SBT; renderScript(); $("main").scrollTop = 0; }
       else if (j.then === "feedback") { F = (await api("feedback")).feedback; fbFilter = ""; renderFeedback(); }
@@ -2204,6 +2218,111 @@ async function checkUpdate() {
   bar.classList.remove("hidden");
 }
 let PAGE = "";            // what is on screen, so an update can bring you back to it
+// ---------------------------------------------------------------- video makers and end pictures
+let MAKERS = null;
+const MAKER_FALLBACK = "hailuo23";
+async function ensureMakers() {
+  if (MAKERS) return MAKERS;
+  if (SBD && SBD.makers) return (MAKERS = SBD.makers);
+  try { const j = await api("sb_styles"); MAKERS = j.makers || []; if (!SBD) SBD = j; } catch (e) { MAKERS = []; }
+  return MAKERS;
+}
+function makerInfo(id) { return (MAKERS || []).find(m => m.id === (id || MAKER_FALLBACK)) || null; }
+function sbMaker() { return SBS.maker || (SBD && SBD.maker) || MAKER_FALLBACK; }
+function makerLengthNote(r, mk) {
+  const c = +r.clip; if (!mk || !c || mk.lengths.includes(c)) return "";
+  const ok = mk.lengths, span = ok.length > 3 ? `${ok[0]} to ${ok[ok.length - 1]}` : ok.slice(0, -1).join(", ") + " or " + ok[ok.length - 1];
+  const near = ok.slice().sort((a, b) => Math.abs(a - c) - Math.abs(b - c) || b - a)[0];
+  return `This shot list plans ${c}-second clips, and ${mk.name} makes ${span} second clips. Choose ${near} seconds there and trim the clip in Premiere.`;
+}
+function makerCard(r) {
+  if (r.placed || !MAKERS || !MAKERS.length) return "";
+  const mk = makerInfo(r.maker), ends = r.shots.filter(s => s.end_prompt).length;
+  const note = makerLengthNote(r, mk);
+  const endsBlock = mk && mk.end ? `<div class="krow" style="margin-top:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1;min-width:260px"><b>End pictures</b><div class="sub" style="margin:2px 0 0">For shots that must finish in an exact spot (going through a door, handing something over), a second picture tells ${esc(mk.name)} where to land. Make it by editing the shot's picture, then give it to ${esc(mk.name)} as the end (last) frame.${ends ? ` <b>${ends} shot${ends === 1 ? " has" : "s have"} one.</b>` : ""}</div></div>
+      <button class="btn" onclick="sbEnds(this)">${r.ends_checked ? "Look again for shots that need one" : "Find shots that need an end picture"}</button></div>`
+    : ends ? `<div class="sub" style="margin:12px 0 0">${ends} shot${ends === 1 ? " has" : "s have"} an end picture, but ${esc(mk ? mk.name : "this video maker")} can't use one. Hailuo 02, Hailuo 3, Kling 3 and Veo 3.1 can.</div>` : "";
+  return `<div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:flex-start">
+      <div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Video maker</h2><div class="sub" style="margin:0">The image-to-video prompts are written for the one you choose. ${esc(mk ? mk.how : "")}</div></div>
+      <select class="pill" aria-label="Video maker" onchange="sbMakerSet(this.value, this)">${MAKERS.map(m => `<option value="${m.id}" ${m.id === (mk && mk.id) ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></div>
+    ${note ? `<div class="banner" style="margin-top:12px">${esc(note)}</div>` : ""}${endsBlock}</div>`;
+}
+function endBox(r, s) {
+  const mk = makerInfo(r.maker);
+  if (r.placed || !mk || !mk.end) return "";
+  if (!s.end_prompt) return `<div class="row" style="margin-top:8px"><button class="btn small ghost" onclick="sbEndOne(${s.n}, this)">+ End picture for this shot</button></div>`;
+  return promptBox("End picture", `attach shot ${esc(s.label || s.n)}'s picture${s.end_why ? " · " + esc(s.end_why) : ""}`, s.end_prompt, {which: "end", n: s.n}) +
+    `<div class="row" style="margin-top:4px;justify-content:flex-end"><button class="btn small ghost" onclick="sbEndRemove(${s.n})">Take the end picture out</button></div>`;
+}
+function sbKeepRender(fresh) {
+  const y = $("main").scrollTop; if (fresh) FRESH = fresh; renderScript(); $("main").scrollTop = y;
+  if (fresh) setTimeout(() => { FRESH = ""; document.querySelectorAll(".pbox.fresh").forEach(b => b.classList.remove("fresh")); }, 6000);
+}
+async function sbMakerSet(m, sel) {
+  if (sel) sel.disabled = true;
+  try {
+    const j = await api("sb_maker", {maker: m});
+    SBR.maker = j.maker;
+    for (const s of SBR.shots) if (j.shots[String(s.n)] !== undefined) s.minimax_prompt = j.shots[String(s.n)];
+    if (SBD) SBD.maker = j.maker;
+    sbKeepRender();
+    toast(`The video prompts are now written for ${makerInfo(j.maker).name}. The shot list file is updated too.`);
+  } catch (e) { if (sel) sel.disabled = false; }
+}
+async function sbEnds() { const j = await api("sb_ends"); watchJob(j.job); }
+async function sbEndOne(n, b) {
+  b.disabled = true; b.innerHTML = `<span class="spin"></span> Writing the end picture… about 15 seconds`;
+  try { const j = await api("sb_end", {n}); Object.assign(SBR.shots.find(s => s.n === j.n), j); sbKeepRender(`end-${n}`); }
+  catch (e) { b.disabled = false; b.textContent = "+ End picture for this shot"; }
+}
+async function sbEndRemove(n) {
+  await api("sb_end_remove", {n});
+  const s = SBR.shots.find(x => x.n === n); delete s.end_prompt; delete s.end_why;
+  sbKeepRender(); toast("Taken out");
+}
+// ---------------------------------------------------------------- YouTube upload helper
+let YT = null, YTFROM = "";
+async function openYoutube(from, fresh) {
+  YTFROM = from;
+  const j = await api("yt_open", {from, fresh: !!fresh});
+  if (j.job) return watchJob(j.job);
+  YT = j.youtube; renderYoutube(); $("main").scrollTop = 0;
+}
+function ytBack() { if (YTFROM === "shotlist" && SBR) { renderScript(); $("main").scrollTop = 0; } else navGo("project"); }
+function renderYoutube() {
+  const y = YT; if (!y) return ytBack();
+  PAGE = "youtube"; PB = [];
+  const kids = y.made_for_kids.answer === "yes", alt = y.altered.answer === "yes", th = y.thumb;
+  const thumb = th ? `<div class="kpanel" style="margin-bottom:12px"><div class="row" style="gap:10px;flex-wrap:wrap"><span class="pill ${th.verdict === "good" ? "" : "warn"}">${th.verdict === "good" ? "✓ Looks good" : "Could be better"}</span><b>${esc(th.path.split(/[\\/]/).pop())}</b></div>
+      ${th.good.length ? `<div class="sub" style="margin:10px 0 0"><b>What works:</b> ${th.good.map(esc).join(" · ")}</div>` : ""}
+      ${th.fix.length ? `<div style="margin:10px 0 0"><b>What to change:</b><ul style="margin:6px 0 0 18px;padding:0">${th.fix.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+      ${th.prompt ? promptBox("A new thumbnail prompt", "ChatGPT / Nano Banana", th.prompt, null) : ""}</div>` : "";
+  $("#view").innerHTML = `
+    <div class="rhead"><div><h1>YouTube upload helper</h1><div class="sub" style="margin:0">Everything to type into YouTube Studio for “${esc(y.title)}”. Copy each part into its box there. Nothing is uploaded for you.</div></div>
+      <div class="row">${y.files ? `<button class="btn" onclick='api("open",{path:${esc(JSON.stringify(y.files.text))}})'>Open as a text file</button>` : ""}</div></div>
+    <div class="card"><h2>1. Title</h2><div class="sub">Pick one. The first is usually the clearest.</div>${y.titles.map((t, i) => promptBox(`Choice ${i + 1}`, `${t.length} characters`, t, null)).join("")}</div>
+    <div class="card" style="margin-top:16px"><h2>2. Description</h2><div class="sub">The first line shows in search, so it says what the video is.${y.chapter_lines && y.chapter_lines.length ? " The chapters split the video into parts people can jump to." : ""}${y.lyrics ? " The lyrics are at the end." : ""}</div>
+      ${promptBox("Description", `${y.full_description.length.toLocaleString()} of 5,000 characters`, y.full_description, null)}
+      ${y.chapter_note ? `<div class="banner" style="margin-top:10px">${esc(y.chapter_note)}</div>` : ""}
+      <div class="swrow" style="margin-top:12px"><button class="switch ${y.keep_ai_line ? "on" : ""}" onclick="ytAiLine(${!y.keep_ai_line})" aria-label="AI note"></button><span class="sub" style="margin:0">End with a friendly line saying AI tools helped make it</span></div></div>
+    <div class="card" style="margin-top:16px"><h2>3. Tags</h2><div class="sub">In YouTube Studio they're under “Show more”.</div>${promptBox("Tags", `${y.tags.length} tags`, y.tags.join(", "), null)}</div>
+    <div class="card" style="margin-top:16px"><h2>4. Settings to choose</h2>
+      <div class="purpose"><b>Audience:</b> ${kids ? "“Yes, it's made for kids”" : "“No, it's not made for kids”"}. ${esc(y.made_for_kids.why)}</div>
+      <div class="purpose"><b>Altered or synthetic content</b> (under “Show more”): <b>${alt ? "Yes" : "No"}</b>. ${esc(y.altered.why)}</div>
+      <div class="purpose"><b>Category:</b> ${esc(y.category)}${y.playlist ? ` · <b>Playlist:</b> ${esc(y.playlist)}` : ""}</div>
+      <div class="sub" style="margin:8px 0 0">These are suggestions from what the video is; you decide. If children are the main audience, YouTube requires “made for kids”.</div></div>
+    <div class="card" style="margin-top:16px"><h2>5. Check the thumbnail</h2><div class="sub">Choose your thumbnail picture and get an honest look at it, the way a parent scrolling on a phone sees it, before you upload.</div>
+      ${thumb}<button class="btn ${th ? "" : "primary"}" onclick="ytThumb(this)">${th ? "Check another picture" : "Choose my thumbnail and check it"}</button></div>
+    <div class="footerbar"><button class="btn ghost" onclick="ytBack()">Back</button><button class="btn" onclick="openYoutube(YTFROM, true)">Write it all again</button></div>`;
+}
+async function ytAiLine(keep) { const j = await api("yt_ai_line", {keep}); YT = j.youtube; const y = $("main").scrollTop; renderYoutube(); $("main").scrollTop = y; }
+async function ytThumb(b) {
+  const p = (await api("yt_thumb_pick")).path; if (!p) return;
+  b.disabled = true; b.innerHTML = `<span class="spin"></span> Looking at it… about 20 seconds`;
+  try { const j = await api("yt_thumb", {path: p}); YT = j.youtube; const y = $("main").scrollTop; renderYoutube(); $("main").scrollTop = y; }
+  catch (e) { b.disabled = false; b.textContent = "Choose my thumbnail and check it"; }
+}
+
 // ---------------------------------------------------------------- getting around
 // The menu on the left is always there: the start page, making a new video, and every tool
 // for the video that's open. A "you are here" trail above each page goes back a step. A tool
@@ -2226,10 +2345,11 @@ const NAV_TOOLS = [
   ["prevaudit", "Check my movie", "Last time's story check", "book", p => p.previous_audit, () => openPreviousAudit(), false],
   ["karaoke", "Lyrics", "Karaoke lyrics", "mic", p => true, () => setupKaraoke(), true],
   ["kedit", "Lyrics", "Fix the lyrics", "mic", p => p.previous_karaoke, () => openKedit(), false],
+  ["youtube", "Share", "YouTube upload helper", "play", p => true, () => openYoutube("project"), false],
 ];
 const NAV_PAGES = {builder: "Plan a new video", script: "Shot list", place: "Put clips on a timeline", guide: "Step-by-step guide",
   prompts: "My sound prompts", feedback: "Edit feedback", audit: "Story check", review: "Sounds", kedit: "Fix the lyrics",
-  done: "Finished", notes: "Tell StoryStudio what to fix", video: "Karaoke"};
+  done: "Finished", notes: "Tell StoryStudio what to fix", video: "Karaoke", youtube: "YouTube upload helper"};
 const NAV_ICON = {home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
   pr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 15V9h2.5a1.8 1.8 0 0 1 0 3.6H8M14 15v-4m0 1.2c.6-1 1.5-1.4 2.5-1.2"/></svg>'};
@@ -2238,13 +2358,13 @@ function navBtn(label, js, on, ic, cls) { return `<button class="nv${on ? " on" 
 function navRender() {
   const el = $("#side"); if (!el) return;
   const proj = P || LASTP, busy = !!$("#view .working");
-  const RESULT = {review: "sounds", feedback: "feedback", audit: "audit", prompts: "prompts", kedit: "kedit", notes: "notes"};
-  const onTool = k => PAGE === "project" ? TOOL === k : RESULT[PAGE] === k;
+  const RESULT = {review: "sounds", feedback: "feedback", audit: "audit", prompts: "prompts", kedit: "kedit", notes: "notes", youtube: "youtube"};
+  const onTool = k => PAGE === "project" ? TOOL === k : RESULT[PAGE] === k && !(PAGE === "youtube" && YTFROM !== "project");
   let h = busy ? `<div class="nvbusy"><span class="spin"></span>StoryStudio is working. You can use the menu again when it's done.</div>` : "";
   h += navBtn("Start page", "navGo('home')", PAGE === "home", "home");
   h += navBtn("Step-by-step guide", "navGo('guide')", PAGE === "guide", "play");
   h += `<div class="nvh">Make a new video</div>`;
-  h += navBtn("Plan a new video", "navGo('builder')", PAGE === "builder" || PAGE === "script", "film");
+  h += navBtn("Plan a new video", "navGo('builder')", PAGE === "builder" || PAGE === "script" || (PAGE === "youtube" && YTFROM === "shotlist"), "film");
   h += navBtn("Put clips on a timeline", "navGo('place')", PAGE === "place", "scissors");
   h += navBtn("Karaoke on a video file", "navGo('video')", PAGE === "video" || (!!VID && !P && PAGE === "kedit"), "mic");
   if (proj) {
@@ -2278,8 +2398,10 @@ function crumbsRender() {
   if ($("#view .working") || PAGE === "home" || !PAGE) { el.innerHTML = ""; return; }
   const c = [["Start page", "navGo('home')"]];
   const name = PAGE === "project" ? "" : PAGE === "script" && typeof SBR !== "undefined" && SBR && SBR.title ? SBR.title : NAV_PAGES[PAGE] || "";
-  const ofVideo = P && !["builder", "script", "place", "guide", "video"].includes(PAGE);
-  if (ofVideo) c.push([P.name, PAGE === "project" && !TOOL ? "" : "navGo('project')"]);
+  const fromList = PAGE === "youtube" && YTFROM === "shotlist";
+  const ofVideo = P && !fromList && !["builder", "script", "place", "guide", "video"].includes(PAGE);
+  if (fromList && SBR) c.push([SBR.title, "ytBack()"]);
+  else if (ofVideo) c.push([P.name, PAGE === "project" && !TOOL ? "" : "navGo('project')"]);
   else if (VID && (PAGE === "video" || PAGE === "kedit" || PAGE === "done")) c.push([VID.name, PAGE === "video" ? "" : "navGo('video')"]);
   if (PAGE === "project" && TOOL) { const t = NAV_TOOLS.find(x => x[0] === TOOL); if (t) c.push([t[2], ""]); }
   else if (name && !(PAGE === "video")) c.push([name, ""]);

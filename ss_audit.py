@@ -1001,7 +1001,7 @@ def to_shot_list(st, ref, k):
         base["camera"], base["camera2"] = fx["camera"] or "Static shot", ""
         base.pop("camera_asked", None)
         base.pop("camera2_asked", None)
-        base["minimax_prompt"] = SB.minimax_prompt(base)
+        base["minimax_prompt"] = SB.minimax_prompt(base, r)
         base["status"] = "redo picture" if fx["picture"] else "redo clip"
         base["story_note"] = fx["what"]
         shot = base
@@ -1023,7 +1023,7 @@ def to_shot_list(st, ref, k):
                 "extra": True, "start": t, "end": t, "paths": [], "files": [],
                 "status": "todo", "story_note": fx["what"], "added_by_story_check": True}
         shot["picture_prompt"] = pic_prompt(shot)
-        shot["minimax_prompt"] = SB.minimax_prompt(shot)
+        shot["minimax_prompt"] = SB.minimax_prompt(shot, r)
         i = r["shots"].index(after) + 1 if after else len(r["shots"])
         r["shots"].insert(i, shot)
     r["files"] = SB.save(r)

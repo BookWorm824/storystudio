@@ -1127,11 +1127,12 @@ def fit_camera(shot):
             f"{shot['camera']!r}/{shot['camera2']!r}")
 
 
-def minimax_prompt(shot):
+def minimax_prompt(shot, r=None):
+    """The image-to-video prompt, for the video maker chosen on the shot list (Hailuo 2.3's
+    bracket camera commands unless another one was chosen; see ss_makers)."""
+    import ss_makers as M
     fit_camera(shot)
-    cams = [shot["camera"]] + ([shot["camera2"]] if shot.get("camera2") and
-                               shot["camera2"] != shot["camera"] else [])
-    return f"{shot['motion'].strip()} [{','.join(cams)}]"[:2000]
+    return M.prompt(shot, r)
 
 
 def _secs(x):
@@ -1219,7 +1220,7 @@ def set_type(r, n, code):
     shot[TYPE_FIELD] = t["code"]
     style = r["style"] if r["style"].get("style") else find_style(r["style"]["id"])
     shot["picture_prompt"] = picture_prompt(shot, r, style, r["aspect"])
-    shot["minimax_prompt"] = minimax_prompt(shot)
+    shot["minimax_prompt"] = minimax_prompt(shot, r)
     if any(x.get("edit_from") for x in r["shots"]):
         same_place_prompts(r)
     check_shots(r)
@@ -1324,6 +1325,8 @@ def build(spec, progress=None, cancel=None):
     style["length"] = "full" if spec.get("style_len") == "full" else "short"
     aspect = spec.get("aspect") or "16:9"
     spec["style_name"] = style.get("name", "")
+    import ss_makers as M
+    spec["maker"] = spec.get("maker") if spec.get("maker") in M.MAKERS else M.DEFAULT
     agreed = (spec.get("agreed") or "").strip()
     if agreed:                                   # the plan talked over with the user
         mine = (spec.get("direction") or "").strip()
@@ -1353,7 +1356,8 @@ def build(spec, progress=None, cancel=None):
             s["start"], s["end"] = t, t + spec["clip"]
             t += spec["clip"]
         s["picture_prompt"] = picture_prompt(s, plan, style, aspect)
-        s["minimax_prompt"] = minimax_prompt(s)
+        s["minimax_prompt"] = minimax_prompt(s, {"kind": spec["kind"], "style": style,
+                                                 "maker": spec["maker"]})
     for c in plan["characters"]:
         c["sheet_prompt"] = sheet_prompt(c, style, aspect)
     main = [s for s in shots if not s.get("extra")]
@@ -1364,7 +1368,8 @@ def build(spec, progress=None, cancel=None):
         sc["start"] = mine[0]["start"] if mine else 0.0
         sc["end"] = mine[-1]["end"] if mine else 0.0
         sc["clips"] = len(mine)
-    result = {"kind": spec["kind"], "title": plan["title"], "summary": plan["summary"],
+    result = {"kind": spec["kind"], "maker": spec["maker"], "title": plan["title"],
+              "summary": plan["summary"],
               "seconds": plan["seconds"], "clip": spec["clip"], "aspect": aspect,
               "visual_rules": plan.get("visual_rules", ""), "approach": plan.get("approach", ""),
               "style": {k: style.get(k, "") for k in ("id", "name", "style", "clean",
@@ -1377,7 +1382,7 @@ def build(spec, progress=None, cancel=None):
                                                  "style_id", "aspect", "direction", "cast",
                                                  "wording", "onscreen", "style_len",
                                                  "my_direction", "agreed", "cartoon_seconds",
-                                                 "started")}}
+                                                 "started", "maker")}}
     check_shots(result)
     add_extras(result, style, say)
     say(0.97, "Saving the shot list…")
@@ -1440,9 +1445,16 @@ def placed_text(r):
                                         s.get("status") == "redo picture"):
             L.append("  Text-to-image prompt: " + s["picture_prompt"])
         if s.get("minimax_prompt"):
-            L.append("  Image-to-video prompt: " + s["minimax_prompt"])
+            L.append(f"  Image-to-video prompt ({_maker_name(r)}): " + s["minimax_prompt"])
+        if s.get("end_prompt"):
+            L.append("  End picture (attach this shot's picture and paste): " + s["end_prompt"])
         L.append("")
     return chr(10).join(L)
+
+
+def _maker_name(r):
+    import ss_makers as M
+    return M.MAKERS[M.maker_of(r)]["full"]
 
 
 def as_text(r):
@@ -1522,8 +1534,12 @@ def as_text(r):
             L += [f"  Or, to keep the place the same, attach shot {s['edit_from']}'s picture "
                   "and paste:", "  " + s["edit_prompt"], ""]
         L += [
-              f"  Image-to-video prompt (MiniMax, {r['clip']}-second clip):",
-              "  " + s["minimax_prompt"], ""]
+              f"  Image-to-video prompt ({_maker_name(r)}, {r['clip']}-second clip):",
+              "  " + s["minimax_prompt"].replace("\n", "\n  "), ""]
+        if s.get("end_prompt"):
+            L += [f"  End picture ({s.get('end_why') or 'where the clip must finish'}): attach "
+                  "this shot's picture and paste, then give the result to the video maker as "
+                  "the end (last) frame:", "  " + s["end_prompt"], ""]
     L += ["", "TIPS", "-" * 60,
           "- Attach each character's picture to every shot they're in, so they stay the same.",
           "- Each image-to-video prompt is one continuous clip: no cuts inside a clip.",
@@ -1818,7 +1834,7 @@ name, 2-6 words; "characters" lists the names of recurring characters visible (o
         shot.pop("camera_asked", None)          # the new choice is the one to check
         shot.pop("camera2_asked", None)
         shot["picture_prompt"] = picture_prompt(shot, r, style, r["aspect"])
-        shot["minimax_prompt"] = minimax_prompt(shot)
+        shot["minimax_prompt"] = minimax_prompt(shot, r)
         if any(x.get("edit_from") for x in r["shots"]):
             same_place_prompts(r)
         check_shots(r)
@@ -1839,7 +1855,7 @@ your new text.""" + (f" This is a {t['name']} shot: use only cameras that suit i
     shot["camera"], shot["camera2"] = res["camera"], res.get("camera2", "")
     shot.pop("camera_asked", None)
     shot.pop("camera2_asked", None)
-    shot["minimax_prompt"] = minimax_prompt(shot)
+    shot["minimax_prompt"] = minimax_prompt(shot, r)
     check_shots(r)
     r["files"] = save(r)
     return {"shot": shot, "hints": shot_hints(r)}
