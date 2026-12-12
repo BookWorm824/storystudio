@@ -51,3 +51,6 @@ Claude sessions on other accounts and computers know what happened. Add entries 
 - Owner: "I use Hailuo 2.3 mostly, unless I need to run an end frame then its 2.0" (= Hailuo 02).
 - ss_makers: hailuo23 has end_via "hailuo02". A Hailuo 2.3 shot list now shows the End pictures part; a shot with an end picture is labelled "Hailuo 02 (it has an end picture)" with "make this shot in Hailuo 02" on its end picture (same bracket prompt, so nothing else changes). Shot list text file says the same. Hailuo 2.3 stays the default.
 - Tested in the test copy on a scratch Tiny Brave Things list (9 end-picture shots labelled, others Hailuo 2.3); syntax checks. No AI form changed.
+
+## 2026-12-12 11:39 · Nitro (account 9c68) · 1.34.1 version.json fix (v1.34.1) <!-- id:20261212-113910-9c680f47 -->
+- The first 1.34.1 push had unescaped quotes in version.json "notes" (invalid JSON) for a few minutes; rewritten with json.dumps and pushed. Lesson: edit version.json by loading and dumping JSON, never by string replace with quotes in the text.

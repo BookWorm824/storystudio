@@ -40,5 +40,5 @@
     "ss_makers.py",
     "ss_youtube.py"
   ],
-  "notes": "Hailuo 2.3 shot lists can now have end pictures too: those shots are marked "make this shot in Hailuo 02" (same video prompt), and all the others stay Hailuo 2.3."
+  "notes": "Hailuo 2.3 shot lists can now have end pictures too: those shots are marked \"make this shot in Hailuo 02\" (same video prompt), and all the others stay Hailuo 2.3."
 }

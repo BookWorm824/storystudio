@@ -14,7 +14,8 @@ section. (This page is public on GitHub: no keys, emails or names.)
   the top (Hailuo 2.3, Hailuo 02, Hailuo 3, Kling 3 or Veo 3.1); for makers that can use an end
   picture, press **Find shots that need an end picture**. When a video is finished, open the
   **YouTube upload helper** (in the shot list, or under Share for a Premiere project). Tell
-  Claude which video maker you use most, and how the prompts and YouTube details come out.
+  Claude how the prompts, end pictures and YouTube details come out. (You use Hailuo 2.3, and
+  Hailuo 02 for end frames: 1.34.1 marks those shots for you.)
 - **New menu (1.33.0):** press "Update now" and try the menu on the left; say if anything is hard
   to find or missing.
 
@@ -44,6 +45,9 @@ section. (This page is public on GitHub: no keys, emails or names.)
   keeps only the first.
 
 ## Done
+
+- 2026-12-12: 1.34.1: "I use Hailuo 2.3 mostly, unless I need an end frame then it's 2.0":
+  Hailuo 2.3 lists offer end pictures, and those shots say "make this shot in Hailuo 02".
 
 - 2026-12-12: 1.34.0: "Your top three": prompts for the video maker you use (Hailuo 2.3 / 02 /
   3, Kling 3, Veo 3.1), end pictures for shots that must finish in an exact spot, and a YouTube
