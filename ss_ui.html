@@ -279,11 +279,41 @@ video{width:100%;border-radius:14px;background:#000;border:1px solid var(--line)
 .kli .kt{font-variant-numeric:tabular-nums;color:var(--soft);min-width:58px}
 .kleft{margin-top:14px;padding:12px;border:1px dashed var(--warn);border-radius:12px}
 .krow{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px}
+/* getting around: the menu on the left and the "you are here" trail */
+.body{flex:1;display:flex;min-height:0}
+.side{width:236px;flex:none;overflow:auto;border-right:1px solid var(--line);padding:14px 10px 18px;background:var(--bg2);display:flex;flex-direction:column;gap:2px}
+.side .nvh{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint,#7d8597);font-weight:600;margin:16px 10px 6px}
+.side .nvp{font-weight:700;color:var(--text);margin:0 10px 4px;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .nv{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;color:var(--soft);font-size:14px}
+.side .nv svg{width:17px;height:17px;flex:none;opacity:.85}
+.side .nv:hover{background:var(--card2);color:var(--text)}
+.side .nv.on{background:rgba(255,179,71,.14);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+.side .nv.rec{font-size:13px}
+.side .nv.rec span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .grow{flex:1;min-height:14px}
+.side .nvbusy{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:#ffe2b0;background:rgba(255,179,71,.1);border:1px solid rgba(255,179,71,.3);border-radius:9px;padding:8px 10px;margin:0 2px 8px}
+.side .nvbusy .spin{flex:none;margin-top:2px}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:-8px 0 18px;font-size:13.5px;color:var(--soft)}
+.crumbs:empty{display:none}
+.crumbs a{color:var(--soft);text-decoration:none;padding:3px 6px;border-radius:7px}
+.crumbs a:hover{background:var(--card2);color:var(--text)}
+.crumbs b{color:var(--text);font-weight:600;padding:3px 6px}
+.crumbs i{font-style:normal;opacity:.5}
+#view.focus .tasks,#view.focus .tgroup,#view.focus .toolhead{display:none}
+.iconbtn.navbtn{display:none}
+.navscrim{display:none;position:fixed;inset:0;z-index:44;background:rgba(0,0,0,.45)}
+@media (max-width:1000px){
+  .side{position:fixed;left:0;top:0;bottom:0;z-index:45;transform:translateX(-105%);transition:transform .2s;box-shadow:var(--shadow)}
+  body.navopen .side{transform:none}
+  body.navopen .navscrim{display:block}
+  .iconbtn.navbtn{display:grid}
+}
 </style>
 </head>
 <body>
 <div class="app">
   <header>
+    <button class="iconbtn navbtn" title="Menu" onclick="document.body.classList.toggle('navopen')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#1b1206" stroke-width="2.2" stroke-linecap="round"><path d="M4 9v6M8 6v12M12 3v18M16 7v10M20 10v4"/></svg></div>
     <div class="brand">StoryStudio<small>Your AI editing helper for stories, movies and music videos</small></div>
     <div class="grow"></div>
@@ -292,8 +322,10 @@ video{width:100%;border-radius:14px;background:#000;border:1px solid var(--line)
   </header>
   <div id="updbar" class="updbar hidden"></div>
   <div id="chainbar" class="chainbar hidden"></div>
-  <main><div class="wrap" id="view"></div></main>
+  <div class="body"><nav id="side" class="side"></nav>
+  <main onclick="document.body.classList.remove('navopen')"><div class="wrap"><div id="crumbs" class="crumbs"></div><div id="view"></div></div></main></div>
 </div>
+<div class="navscrim" onclick="document.body.classList.remove('navopen')"></div>
 <div id="layer"></div>
 
 <script>
@@ -372,7 +404,7 @@ async function goHome() {
   const onProjectHome = !!$("#view .project") && !$("#setup .panel");
   H = await api("hello"); P = H.project; opts = Object.assign({best_of:3, busy:"normal"}, H.settings);
   if (H.job) return watchJob(H.job);
-  if (onProjectHome) P = null;
+  if (onProjectHome) { LASTP = P; P = null; }
   renderHome();
   $("main").scrollTop = 0;
 }
@@ -438,7 +470,6 @@ function renderHome() {
   }
   const seqs = P.sequences.length > 1 ? `<div class="field">Sequence <select onchange="switchSeq(this.value)">${P.sequences.map(s => `<option value="${esc(s.uid)}" ${s.uid===P.seq_uid?"selected":""}>${esc(s.name)} (${s.duration})</option>`).join("")}</select></div>` : "";
   $("#view").innerHTML = readyCard() + `
-    <div class="row" style="margin-bottom:12px"><button class="btn small ghost" onclick="goHome()">‹ Start page</button></div>
     <div class="card project">
       <div class="thumb" style="${P.thumb ? `background-image:url('${P.thumb}')` : ""}"><span class="len">${P.duration}</span></div>
       <div>
@@ -458,7 +489,7 @@ function renderHome() {
         <div class="field">Story <b title="${esc(P.story)}">${P.story ? esc(P.story.split(/[\\/]/).pop()) : "No script found (StoryStudio will listen to the narration)"}</b><button class="btn ghost" onclick="pickStory()">Choose…</button></div>
       </div>
     </div>
-    <div class="row" style="justify-content:space-between;margin-top:30px;flex-wrap:wrap;gap:10px"><h2 style="margin:0">What would you like to do with this video?</h2>
+    <div class="row toolhead" style="justify-content:space-between;margin-top:30px;flex-wrap:wrap;gap:10px"><h2 style="margin:0">What would you like to do with this video?</h2>
       <div class="swrow"><button class="switch ${MULTI?"on":""}" onclick="toggleMulti()" aria-label="Do several at once"></button><span class="sub" style="margin:0">Do several at once</span></div></div>
     ${MULTI ? `<div class="sub" style="margin:8px 0 0">Tick what you'd like. StoryStudio does them in this order, each on the copy the step before made: sound effects, then the audio, then karaoke, then feedback.</div>` : ""}
     ${MULTI ? "" : `<h3 class="tgroup">Sound</h3>`}
@@ -586,7 +617,7 @@ async function openProject(path) { toast("Opening and saving a copy…"); const 
 let VID = null;
 async function pickVideo() {
   if (picking) return; picking = true;
-  try { const j = await api("pick_video"); if (j.video) { VID = j.video; P = null; renderVideoKaraoke(); } }
+  try { const j = await api("pick_video"); if (j.video) { VID = j.video; if (P) LASTP = P; P = null; renderVideoKaraoke(); } }
   finally { picking = false; }
 }
 function renderVideoKaraoke() {
@@ -2173,6 +2204,159 @@ async function checkUpdate() {
   bar.classList.remove("hidden");
 }
 let PAGE = "";            // what is on screen, so an update can bring you back to it
+// ---------------------------------------------------------------- getting around
+// The menu on the left is always there: the start page, making a new video, and every tool
+// for the video that's open. A "you are here" trail above each page goes back a step. A tool
+// opens on its own (the other tool boxes are hidden) instead of at the bottom of a long page.
+let TOOL = "", LASTP = null;
+const NAV_TOOLS = [
+  // key, group, label, icon, shown when, opens, opens on the video's page
+  ["sounds", "Sound", "Add sound effects", "sound", p => true, () => { NS = null; setupSounds(); }, true],
+  ["newshots", "Sound", "Sounds for my new shots", "sound", p => p.with_sound, () => setupNewShots(), true],
+  ["lineup", "Sound", "Line up my sounds again", "link", p => p.with_sound, () => lineUpSounds(), true],
+  ["change", "Sound", "Change a sound", "wave", p => p.with_sound, () => setupChange(), true],
+  ["prompts", "Sound", "My sound prompts", "film", p => p.with_sound, () => openPrompts(), false],
+  ["fix", "Sound", "Fix the audio", "wave", p => true, () => setupFix(), true],
+  ["previous", "Sound", "Last time's sounds", "film", p => p.previous, () => openPrevious(), false],
+  ["audit", "Check my movie", "Story check", "book", p => true, () => setupAudit(), true],
+  ["feedback", "Check my movie", "Edit feedback", "eye", p => true, () => setupFeedback("all"), true],
+  ["timing", "Check my movie", "Timing and pacing", "scissors", p => true, () => setupFeedback("timing"), true],
+  ["notes", "Check my movie", "Tell StoryStudio what to fix", "chat", p => true, () => openNotes(), false],
+  ["prevfb", "Check my movie", "Last time's feedback", "eye", p => p.previous_feedback, () => openPreviousFeedback(), false],
+  ["prevaudit", "Check my movie", "Last time's story check", "book", p => p.previous_audit, () => openPreviousAudit(), false],
+  ["karaoke", "Lyrics", "Karaoke lyrics", "mic", p => true, () => setupKaraoke(), true],
+  ["kedit", "Lyrics", "Fix the lyrics", "mic", p => p.previous_karaoke, () => openKedit(), false],
+];
+const NAV_PAGES = {builder: "Plan a new video", script: "Shot list", place: "Put clips on a timeline", guide: "Step-by-step guide",
+  prompts: "My sound prompts", feedback: "Edit feedback", audit: "Story check", review: "Sounds", kedit: "Fix the lyrics",
+  done: "Finished", notes: "Tell StoryStudio what to fix", video: "Karaoke"};
+const NAV_ICON = {home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
+  pr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 15V9h2.5a1.8 1.8 0 0 1 0 3.6H8M14 15v-4m0 1.2c.6-1 1.5-1.4 2.5-1.2"/></svg>'};
+const navIc = k => NAV_ICON[k] || ICON[k] || "";
+function navBtn(label, js, on, ic, cls) { return `<button class="nv${on ? " on" : ""}${cls ? " " + cls : ""}" onclick="${js}" title="${esc(label)}">${navIc(ic)}<span>${esc(label)}</span></button>`; }
+function navRender() {
+  const el = $("#side"); if (!el) return;
+  const proj = P || LASTP, busy = !!$("#view .working");
+  const RESULT = {review: "sounds", feedback: "feedback", audit: "audit", prompts: "prompts", kedit: "kedit", notes: "notes"};
+  const onTool = k => PAGE === "project" ? TOOL === k : RESULT[PAGE] === k;
+  let h = busy ? `<div class="nvbusy"><span class="spin"></span>StoryStudio is working. You can use the menu again when it's done.</div>` : "";
+  h += navBtn("Start page", "navGo('home')", PAGE === "home", "home");
+  h += navBtn("Step-by-step guide", "navGo('guide')", PAGE === "guide", "play");
+  h += `<div class="nvh">Make a new video</div>`;
+  h += navBtn("Plan a new video", "navGo('builder')", PAGE === "builder" || PAGE === "script", "film");
+  h += navBtn("Put clips on a timeline", "navGo('place')", PAGE === "place", "scissors");
+  h += navBtn("Karaoke on a video file", "navGo('video')", PAGE === "video" || (!!VID && !P && PAGE === "kedit"), "mic");
+  if (proj) {
+    h += `<div class="nvh">This video</div><div class="nvp" title="${esc(proj.name)}">${esc(proj.name)}</div>`;
+    h += navBtn("Overview", "navGo('project')", PAGE === "project" && !TOOL, "folder");
+    let group = "";
+    for (const [k, g, label, ic, when, , ] of NAV_TOOLS) {
+      if (!when(proj)) continue;
+      if (g !== group) { group = g; h += `<div class="nvh" style="margin-top:10px">${esc(g)}</div>`; }
+      h += navBtn(label, `navTool('${k}')`, P && onTool(k), ic);
+    }
+  }
+  const rec = ((H && H.recent) || []).filter(r => !proj || r.path !== proj.file).slice(0, 4);
+  if (rec.length) {
+    h += `<div class="nvh">Recent projects</div>`;
+    h += rec.map(r => navBtn(r.name, `navOpen(${esc(JSON.stringify(r.path))})`, false, "pr", "rec")).join("");
+  }
+  const lists = ((H && H.shotlists) || []).slice(0, 3);
+  if (lists.length) {
+    h += `<div class="nvh">Recent shot lists</div>`;
+    h += lists.map(r => navBtn(r.title, `navList(${esc(JSON.stringify(r.path))})`, false, "film", "rec")).join("");
+  }
+  h += `<div style="height:8px"></div>` + navBtn("Open a Premiere project…", "navGo('pick')", false, "folder");
+  if (busy) h = h.replace(/class="nv on/g, 'class="nv');
+  h += `<div class="grow"></div>` + navBtn("Settings", "document.body.classList.remove('navopen');openSettings()", false, "gear");
+  el.innerHTML = h;
+  crumbsRender();
+}
+function crumbsRender() {
+  const el = $("#crumbs"); if (!el) return;
+  if ($("#view .working") || PAGE === "home" || !PAGE) { el.innerHTML = ""; return; }
+  const c = [["Start page", "navGo('home')"]];
+  const name = PAGE === "project" ? "" : PAGE === "script" && typeof SBR !== "undefined" && SBR && SBR.title ? SBR.title : NAV_PAGES[PAGE] || "";
+  const ofVideo = P && !["builder", "script", "place", "guide", "video"].includes(PAGE);
+  if (ofVideo) c.push([P.name, PAGE === "project" && !TOOL ? "" : "navGo('project')"]);
+  else if (VID && (PAGE === "video" || PAGE === "kedit" || PAGE === "done")) c.push([VID.name, PAGE === "video" ? "" : "navGo('video')"]);
+  if (PAGE === "project" && TOOL) { const t = NAV_TOOLS.find(x => x[0] === TOOL); if (t) c.push([t[2], ""]); }
+  else if (name && !(PAGE === "video")) c.push([name, ""]);
+  el.innerHTML = c.map(([t, js], i) => i === c.length - 1 || !js ? `<b>${esc(t)}</b>` : `<a href="#" onclick="${js};return false">${i === 0 ? "‹ " : ""}${esc(t)}</a>`).join("<i>›</i>");
+}
+function navBusy() {
+  if (!polling) return false;
+  goHome();                        // shows the work in progress, with a note
+  return true;
+}
+async function navGo(where) {
+  document.body.classList.remove("navopen");
+  if (navBusy()) return;
+  if (where === "home") { H = await api("hello"); opts = Object.assign({best_of: 3, busy: "normal"}, H.settings); if (P) LASTP = P; P = null; MULTI = false; renderHome(); $("main").scrollTop = 0; return; }
+  if (where === "guide") return openGuide();
+  if (where === "builder") return openBuilder();
+  if (where === "place") return openPlace();
+  if (where === "pick") return pickProject();
+  if (where === "video") { if (VID) { if (P) LASTP = P; P = null; renderVideoKaraoke(); $("main").scrollTop = 0; } else pickVideo(); return; }
+  if (where === "project") {
+    if (!P) {
+      H = await api("hello");
+      P = H.project || null;
+      if (!P && LASTP) { toast("Opening " + LASTP.name + "…"); const j = await api("open_project", {path: LASTP.file, seq_uid: LASTP.seq_uid}); P = j.project; }
+    }
+    if (!P) return;
+    VID = null; MULTI = false; renderHome(); $("main").scrollTop = 0;
+  }
+}
+async function navOpen(path) {
+  document.body.classList.remove("navopen");
+  if (navBusy()) return;
+  MULTI = false; await openProject(path); $("main").scrollTop = 0;
+}
+async function navList(path) {
+  document.body.classList.remove("navopen");
+  if (navBusy()) return;
+  if (!SBD) SBD = await api("sb_styles");
+  await sbOpen(path); $("main").scrollTop = 0;
+}
+async function navTool(key) {
+  document.body.classList.remove("navopen");
+  if (navBusy()) return;
+  const t = NAV_TOOLS.find(x => x[0] === key); if (!t) return;
+  if (!P) { await navGo("project"); if (!P) return; }
+  if (t[6] && (PAGE !== "project" || MULTI || !$("#setup"))) { MULTI = false; renderHome(); }
+  await t[5]();                       // the tool's own wrapper says which tool is open
+  if (t[6]) { navFocus(); $("main").scrollTop = 0; }
+}
+// which page is on screen, for the menu and the trail
+function navWrap(name, page, tool) {
+  const f = window[name]; if (typeof f !== "function") return;
+  window[name] = function (...a) {
+    if (page) PAGE = page;
+    if (tool !== undefined) TOOL = tool;
+    const r = f.apply(this, a);
+    navFocus();
+    return r;
+  };
+}
+[["renderBuilder", "builder"], ["renderStyles", "builder"], ["renderTalk", "builder"], ["renderPlace", "place"],
+ ["openGuide", "guide"], ["renderVideoKaraoke", "video"], ["renderHome", null, ""]].forEach(([n, p, t]) => navWrap(n, p, t));
+[["setupSounds", "sounds"], ["setupNewShots", "newshots"], ["setupChange", "change"], ["setupFix", "fix"], ["setupAudit", "audit"],
+ ["setupKaraoke", "karaoke"]].forEach(([n, t]) => navWrap(n, null, t));
+{ const f = window.setupFeedback; window.setupFeedback = function (focus, ...a) {
+  if (focus) TOOL = focus === "timing" ? "timing" : "feedback";
+  const r = f.call(this, focus, ...a);
+  if ((TOOL === "feedback" || TOOL === "timing") && typeof fbOpts !== "undefined" && fbOpts) TOOL = fbOpts.focus === "timing" ? "timing" : "feedback";
+  navFocus(); return r; }; }
+{ const f = window.lineUpSounds; window.lineUpSounds = function (...a) { TOOL = "lineup"; const r = f.apply(this, a); navFocus(); return r; }; }
+function navFocus() {                     // a tool on the video's page: hide the other boxes
+  const v = $("#view");
+  if (v) v.classList.toggle("focus", PAGE === "project" && !!TOOL && !MULTI && !!$("#setup") && !!$("#setup").innerHTML.trim());
+  navRender();
+}
+new MutationObserver(() => { clearTimeout(navFocus.t); navFocus.t = setTimeout(navFocus, 30); }).observe($("#view"), {childList: true});
+
 async function startUp() {
   await goHome();
   let j;

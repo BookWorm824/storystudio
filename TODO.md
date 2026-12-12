@@ -10,6 +10,13 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **Pick the next new features (asked 2026-12-12, "research features that aid in movie making"):**
+  the ideas are in `research/AI movie making ideas (2026-12).md`. Say which to build first.
+  Claude's suggestion: prompts for the video maker you use (incl. Hailuo 3), the end-picture
+  helper, and the YouTube upload helper.
+- **New menu (1.33.0):** press "Update now" and try the menu on the left; say if anything is hard
+  to find or missing.
+
 - **Karaoke fix-it page (1.32.0):** press "Update now". After making karaoke, press **Fix the
   lyrics…** on the finished page (or, for a song made before, open the video or project again
   and press **Fix those lyrics…** on the karaoke page). Play, click a line that's off, fix it,
@@ -36,6 +43,11 @@ section. (This page is public on GitHub: no keys, emails or names.)
   keeps only the first.
 
 ## Done
+
+- 2026-12-12: 1.33.0: "improve navigation": a menu on the left with every tool for the open
+  video, recent projects and shot lists, a "you are here" trail, and tools that open on their
+  own instead of at the bottom of a long page. Research on AI movie-making features written up
+  (`research/AI movie making ideas (2026-12).md`).
 
 - 2026-12-11: 1.32.0: karaoke "Fix the lyrics" page: point and click a line to move it, change
   its words or line it up again; only the lyrics video is made again (asked: "make the karaoke

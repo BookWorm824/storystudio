@@ -1,5 +1,5 @@
 {
-  "version": "1.32.0",
+  "version": "1.33.0",
   "files": [
     "StoryStudio.pyw",
     "storysound.py",
@@ -38,5 +38,5 @@
     "ss_lyricfilm.py",
     "ss_kedit.py"
   ],
-  "notes": "New \"Fix the lyrics\" page for karaoke: play the song, click a line that's off, and move it, change its words or line it up again. Only the lyrics video is made again, in about half a minute."
+  "notes": "A menu on the left: every tool for your video, your recent projects and shot lists are always one click away, and a trail at the top takes you back a step. A tool now opens on its own instead of at the bottom of a long page."
 }
