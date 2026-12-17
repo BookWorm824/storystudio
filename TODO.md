@@ -10,6 +10,11 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **Karaoke, better at finding every line (1.35.0):** press "Update now", then make the karaoke
+  for **Sleigh Ride** again (it left out seven "Ring-a-ling" lines before; in Claude's test it
+  now shows every one). If the finished page says **spots to check**, press **Check them…**:
+  each spot has Play and a one-click fix. Tell Claude if a line is still missing or a spot is
+  wrong. A second try on the same song is now much quicker.
 - **New features (1.34.0):** press "Update now". In a shot list, choose your **Video maker** at
   the top (Hailuo 2.3, Hailuo 02, Hailuo 3, Kling 3 or Veo 3.1); for makers that can use an end
   picture, press **Find shots that need an end picture**. When a video is finished, open the
@@ -45,6 +50,14 @@ section. (This page is public on GitHub: no keys, emails or names.)
   keeps only the first.
 
 ## Done
+
+- 2026-12-17: 1.35.0: "improve the program" (Claude looked at the log and saved songs to see what
+  goes wrong): karaoke keeps lines it can hear (Sleigh Ride lost 7, Let It Snow 2), shows a line
+  each time it's sung even when it's written once, puts back short lines like "I", lines up
+  hyphenated words part by part, and is much quicker on a second try with the same song. The
+  finished page says how many **spots to check**, and the fix-it page lists them with Play and
+  "Put lyrics here…". When the internet drops during a job, StoryStudio waits and tries again
+  instead of stopping.
 
 - 2026-12-12: 1.34.1: "I use Hailuo 2.3 mostly, unless I need an end frame then it's 2.0":
   Hailuo 2.3 lists offer end pictures, and those shots say "make this shot in Hailuo 02".

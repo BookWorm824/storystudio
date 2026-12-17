@@ -9,10 +9,12 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-from ss_core import APP_DATA, NOWIN, StoryError, fmt_time, log, log_error
+from ss_core import (APP_DATA, NOWIN, NoConnection, StoryError, fmt_time, log, log_error,
+                     net_trouble)
 import ss_craft as craft
 
 DEFAULT_MODEL = "opus"
@@ -169,7 +171,8 @@ def open_sign_in():
         subprocess.Popen([exe, "auth", "login"], env=_env())
 
 
-def _fail(text):
+def _fail(text, net=True):
+    """net=False: the text is the AI's own words, so it says nothing about the connection."""
     low = (text or "").lower()
     if "selected model" in low or ("model" in low and any(
             k in low for k in ("may not exist", "not have access", "not found", "invalid model",
@@ -190,6 +193,9 @@ def _fail(text):
         raise StoryError("You've reached your Claude usage limit for now. It resets after a "
                          "few hours.")
     log("claude failed:", text[-1500:] if text else "")
+    if net and net_trouble(text):
+        raise NoConnection("Claude couldn't be reached. Check the internet connection and try "
+                           "again.")
     raise StoryError("Claude couldn't answer this time. Please try again.")
 
 
@@ -222,8 +228,53 @@ def ai_name():
     return {"claude": "Claude", "chatgpt": "ChatGPT"}.get(provider(), "Claude")
 
 
-def ask(prompt, schema, system=None, images=None, timeout=1200):
-    """One question to the AI (Claude or ChatGPT); returns the structured answer (a dict)."""
+# while a job is running the server puts {"show": show a message, "stopped": was Stop pressed?}
+# here: then a dropped internet connection is waited out instead of ending the whole job
+JOB = [None]
+WAITS = (10, 30, 60, 120)        # seconds before each new try in a job
+HERE = threading.local()         # .direct: this thread answers the page itself (not a job)
+
+
+def ask(prompt, schema, system=None, images=None, timeout=1200, patient=True):
+    """One question to the AI (Claude or ChatGPT); returns the structured answer (a dict). When
+    the internet drops, it waits and tries again by itself: for a few minutes in a job, once
+    after a moment anywhere else. patient=False: no waiting (for answers that can be skipped)."""
+    job = None if getattr(HERE, "direct", False) else JOB[0]
+    if job and job["stopped"]():
+        raise StoryError("Stopped.")
+    # a job asks many questions, and some carry on without an answer: the long wait happens
+    # once, and after it has run out the rest of the job's questions don't each wait again
+    waits = () if not patient or (job and job.get("gave_up")) else WAITS if job else (4,)
+    for n in range(len(waits) + 1):
+        try:
+            answer = _ask_once(prompt, schema, system, images, timeout)
+            if job:
+                job["gave_up"] = False
+            return answer
+        except NoConnection as ex:
+            if n == len(waits):
+                if job and patient:
+                    job["gave_up"] = True
+                raise
+            log(f"no connection to the AI; trying again in {waits[n]} s:", ex)
+            _wait(waits[n], job)
+
+
+def _wait(seconds, job=None):
+    end = time.time() + seconds
+    while time.time() < end:
+        if job:
+            if job["stopped"]():
+                raise StoryError("Stopped.")
+            left = max(1, round(end - time.time()))
+            job["show"](f"The internet connection dropped. Trying again in "
+                        f"{left} second{'' if left == 1 else 's'}…")
+        time.sleep(0.5)
+    if job:
+        job["show"]("Trying again…")
+
+
+def _ask_once(prompt, schema, system, images, timeout):
     p = provider()
     if p is None:
         raise StoryError("This part needs Claude or ChatGPT, and neither is set up on this "
@@ -238,15 +289,18 @@ def ask(prompt, schema, system=None, images=None, timeout=1200):
         import ss_gpt as G
         from ss_core import load_settings
         msg = str(ex)
-        if load_settings().get("ai", "auto") == "auto" and G.find() and                 ("signed in" in msg or "usage limit" in msg or "took too long" in msg
-                 or "couldn't answer" in msg):
+        dropped = isinstance(ex, NoConnection)
+        if load_settings().get("ai", "auto") == "auto" and G.find() and \
+                (dropped or "signed in" in msg or "usage limit" in msg or
+                 "took too long" in msg or "couldn't answer" in msg):
             try:
                 ready = G.status() == "ready"
             except Exception:
                 ready = False
             if ready:
                 log("Claude can't answer (" + msg[:60] + "); using ChatGPT for now")
-                _CLAUDE_DOWN[0] = time.time() + 30 * 60
+                if not dropped:                      # a dropped connection is soon back
+                    _CLAUDE_DOWN[0] = time.time() + 30 * 60
                 return G.ask(prompt, schema, system=system, images=images, timeout=timeout)
         raise
 
@@ -292,7 +346,8 @@ def ask_claude(prompt, schema, system=None, images=None, timeout=1200):
                 (r.stdout or "")[-800:])
         _fail(str(result.get("result") or r.stderr or
                   "\n".join(ln for ln in (r.stdout or "").splitlines()
-                            if not ln.lstrip().startswith("{"))))
+                            if not ln.lstrip().startswith("{"))),
+              net=bool(result.get("is_error")) or not result.get("result"))
     return result["structured_output"]
 
 

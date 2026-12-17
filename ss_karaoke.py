@@ -198,7 +198,7 @@ def _ai_case(texts):
             "Lamb, Shepherd, Holy Spirit, and Spirit when it means the Holy Spirit) and the "
             "words He, Him, His, You, Your, Yours, Thee, Thou, Thy and Thine when they mean God "
             "or Jesus; every other word is in small letters (no ALL CAPS, no Title Case).\n\n"
-            + numbered, CASE_SCHEMA, timeout=180)
+            + numbered, CASE_SCHEMA, timeout=180, patient=False)
         lines = [str(x) for x in (res or {}).get("lines") or []]
         return lines if len(lines) == len(texts) else None
     except Exception:
@@ -372,6 +372,22 @@ def _expand_sections(text):
     return out
 
 
+def sung_as(word):
+    """A written word as letters for lining it up with the singing: "Whoooooa" -> "WHOOA",
+    "5" -> "FIVE". A word joined with hyphens is sung as several little words, and is lined up
+    that way: "Ring-a-ling" -> "RING-A-LING" (it still shows as one word)."""
+    parts = []
+    for piece in re.split(r"[-\u2010\u2011\u2013\u2014/]+", word):
+        n = re.sub(r"[^A-Za-z']", "", piece).upper().strip("'")
+        n = re.sub(r"(.)\1{2,}", r"\1\1", n)
+        digits = re.sub(r"\D", "", piece)
+        if not n and digits:                              # "5 little ducks", "1, 2, 3"
+            n = number_words(int(digits[:6]))
+        if n:
+            parts.append(n)
+    return "-".join(parts)
+
+
 def parse_lyrics(text):
     """Lyrics in the order they are sung -> lines of words. Section labels like [Chorus]
     are not shown, but an empty [Chorus] repeats the chorus and [Chorus x2] repeats it twice;
@@ -396,11 +412,7 @@ def parse_lyrics(text):
             says = ""
             if SAYS in w:                               # "toque!\x01TOOK"
                 w, says = w.split(SAYS, 1)
-            norm = re.sub(r"[^A-Za-z']", "", says or w).upper().strip("'")
-            norm = re.sub(r"(.)\1{2,}", r"\1\1", norm)   # "Whoooooa" is lined up as "WHOOA"
-            digits = re.sub(r"\D", "", w)
-            if not norm and digits:                        # "5 little ducks", "1, 2, 3"
-                norm = number_words(int(digits[:6]))
+            norm = sung_as(says or w)
             if norm:
                 words.append({"text": w, "norm": norm})
             elif words:                                    # "-", "&" ... stays with a word
@@ -459,6 +471,19 @@ def song_audio(st, work):
     return str(out)
 
 
+def _song_key(path):
+    """A fingerprint of the song's sound, to tell when it's the same song as last time."""
+    import hashlib
+    try:
+        h = hashlib.sha1()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return "2:" + h.hexdigest()                # 2 = how the letters are heard and kept
+    except OSError:
+        return ""
+
+
 def time_lyrics(st, lines, progress=None, cancel=None):
     work = Path(st["work"]) / "karaoke"
     work.mkdir(parents=True, exist_ok=True)
@@ -481,14 +506,28 @@ def time_lyrics(st, lines, progress=None, cancel=None):
         raise StoryError("Please paste the song's lyrics first.")
     job = {"models_dir": str(MODELS), "ffmpeg": ffmpeg(), "audio": song, "words": words,
            "out": str(work / "timing.json"), "vocals_out": str(work / "vocals.wav"),
-           "em_out": str(work / "emissions.npz"),
+           "em_out": str(work / "emissions.npz"), "heard_out": str(work / "heard.json"),
            "lines": [len(l["words"]) for l in lines], "hints": [l.get("at") for l in lines]}
-    (work / "job.json").write_text(json.dumps(job), encoding="utf8")
-    for old in ("timing.json", "emissions.npz", "edit.mp4"):   # never use an earlier run's
-        try:
+    # the same song as the last time (only the lyrics changed): the slow part, separating the
+    # singing and hearing its letters, is still good, so only the lining up is done again
+    key, key_file = _song_key(song), work / "song.key"
+    kept = (work / "emissions.npz", work / "heard.json", work / "vocals.wav")
+    same = False
+    try:
+        same = bool(key) and key_file.read_text(encoding="utf8").strip() == key and \
+            all(p.exists() and p.stat().st_size > 0 for p in kept)
+    except OSError:
+        pass
+    if same:
+        job["reuse"] = {"em": str(kept[0]), "heard": str(kept[1])}
+        log("karaoke: same song as last time; lining the new lyrics up with what was heard")
+    for old in ["timing.json", "edit.mp4"] + ([] if same else ["emissions.npz", "heard.json",
+                                                                 "song.key"]):
+        try:                                                    # never use an earlier run's
             (work / old).unlink()
         except OSError:
             pass
+    (work / "job.json").write_text(json.dumps(job), encoding="utf8")
     import ss_sounds as S
     proc = subprocess.Popen([S.python_exe(), str(APP_DIR / "ss_karaoke_worker.py"),
                              str(work / "job.json")], stdout=subprocess.PIPE,
@@ -508,7 +547,8 @@ def time_lyrics(st, lines, progress=None, cancel=None):
         if progress and e == "separating":
             progress(0.2, "Separating the singing from the music…")
         elif progress and e == "aligning":
-            progress(0.55, "Lining every word up with the singing…")
+            progress(0.55, "Lining every word up with the singing…" if not same else
+                     "Same song as last time: lining the new lyrics up with the singing…")
         elif e == "fatal":
             fatal = ev.get("text", "")
     proc.wait()
@@ -528,6 +568,11 @@ def time_lyrics(st, lines, progress=None, cancel=None):
         raise StoryError("StoryStudio couldn't line the lyrics up with the song. Check that "
                          "the lyrics are in the order they're sung.")
     result = json.loads((work / "timing.json").read_text(encoding="utf8"))
+    if key and all(p.exists() for p in kept):          # the next try on this song starts here
+        try:
+            key_file.write_text(key, encoding="utf8")
+        except OSError:
+            pass
     # the worker returns the lines in the order they're sung: a section sung more times than
     # it's written (an extra chorus) is repeated, and lines written but not sung there are
     # left out rather than flashed on screen at the wrong time
@@ -536,6 +581,8 @@ def time_lyrics(st, lines, progress=None, cancel=None):
     for item in result["lines"]:
         line = copy.deepcopy(lines[item["line"]])
         line["src"] = item["line"]
+        if item.get("copy"):                       # sung again where it isn't written
+            line["added"] = True
         for w, t in zip(line["words"], item["words"]):
             if t:
                 w.update(start=t["start"], end=max(t["end"], t["start"] + 0.12),
@@ -1015,12 +1062,20 @@ def _finish(st, od, name, out, say):
     for n in k.get("repeats") or []:
         st["levels"].append(f"A section of {n} lines (like the chorus) is sung more times than "
                             "it's written in the lyrics, so StoryStudio added the repeat.")
+    again = [l for l in k["lines"] if l.get("added")]
+    if again:
+        names = []
+        for l in again:
+            if l["text"] not in names:
+                names.append(l["text"])
+        st["levels"].append(
+            "Sung more times than written, so StoryStudio shows it each time it's sung: "
+            + "; ".join(f"“{t}”" for t in names[:3]) + ("…" if len(names) > 3 else "") + ".")
     for x in (k.get("extra") or [])[:3]:
         when = f"{fmt_time(x['start'])}–{fmt_time(x['end'])}"
         st["levels"].append(
-            f"At {when} the song sings “{x['heard']}”, but no lyrics show there. To show "
-            f"StoryStudio where a line goes, type the time in front of it in the lyrics, like "
-            f"“{fmt_time(x['start'])} {x['heard'][:40]}”, and make it again.")
+            f"At {when} the song sings “{x['heard'][:120]}”, which isn't in your lyrics "
+            "there. Press “Fix the lyrics” to put the words in.")
     bad = k.get("bad_times") or []
     if bad:
         st["levels"].append(
@@ -1034,8 +1089,8 @@ def _finish(st, od, name, out, say):
         st["levels"].append(
             f"{len(gone)} line(s) couldn't be found in the singing, so they're left out instead "
             "of showing at the wrong time: " + "; ".join(f"“{t}”" for t in gone[:4])
-            + ("…" if len(gone) > 4 else "") + ". If one is sung, type the time it starts in "
-            "front of it in the lyrics (like “1:47 " + gone[0][:30] + "”) and make it again.")
+            + ("…" if len(gone) > 4 else "") + ". If one is sung, press “Fix the lyrics” and "
+            "put it where it's sung.")
     lst = od / f"{name} - lyrics timing.txt"
     rows = [(l.get("src", -1), f"{fmt_time(l['start'])}  {l['text']}") for l in k["lines"]]
     for i, t in k.get("left_rows") or []:          # "?:??": type the time it's sung

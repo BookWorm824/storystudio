@@ -279,6 +279,7 @@ video{width:100%;border-radius:14px;background:#000;border:1px solid var(--line)
 .kli .kt{font-variant-numeric:tabular-nums;color:var(--soft);min-width:58px}
 .kleft{margin-top:14px;padding:12px;border:1px dashed var(--warn);border-radius:12px}
 .krow{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px}
+.kspots{max-height:300px;overflow:auto}.kspots .kt{font-variant-numeric:tabular-nums;color:var(--soft);margin-right:6px}
 /* getting around: the menu on the left and the "you are here" trail */
 .body{flex:1;display:flex;min-height:0}
 .side{width:236px;flex:none;overflow:auto;border-right:1px solid var(--line);padding:14px 10px 18px;background:var(--bg2);display:flex;flex-direction:column;gap:2px}
@@ -1826,7 +1827,7 @@ const kWeak = l => l.words.reduce((a, w) => a + (w.sc == null ? 1 : w.sc), 0) / 
 const kFmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60); return m + ":" + (t - m * 60).toFixed(1).padStart(4, "0"); };
 const kVid = () => $("#kv");
 function kDraftKey() { return "kedit:" + KE.key; }
-function kKeep() { try { localStorage.setItem(kDraftKey(), JSON.stringify({lines: KE.lines, left: KE.left})); } catch (e) {} }
+function kKeep() { try { localStorage.setItem(kDraftKey(), JSON.stringify({lines: KE.lines, left: KE.left, extra: KE.extra})); } catch (e) {} }
 async function openKedit(fresh) {
   let j; try { j = await api("kedit_open"); } catch (e) { return; }
   if (j.job) { watchJob(j.job); return; }
@@ -1834,7 +1835,7 @@ async function openKedit(fresh) {
   if (fresh) { try { localStorage.removeItem(kDraftKey()); } catch (e) {} }
   else {
     let d = null; try { d = JSON.parse(localStorage.getItem(kDraftKey()) || "null"); } catch (e) {}
-    if (d && d.lines && d.lines.length) { KE.lines = d.lines; KE.left = d.left || []; KDIRTY = true; setTimeout(() => toast("Your fixes from last time are back. They aren't saved into the video yet."), 300); }
+    if (d && d.lines && d.lines.length) { KE.lines = d.lines; KE.left = d.left || []; if (d.extra) KE.extra = d.extra; KDIRTY = true; setTimeout(() => toast("Your fixes from last time are back. They aren't saved into the video yet."), 300); }
   }
   renderKedit();
 }
@@ -1857,6 +1858,7 @@ function renderKedit() {
     </div>
     <div id="ktl" class="ktl" onclick="kTlClick(event)"></div>
     <div class="sub" style="margin:6px 0 0">Click the strip to jump there. Each block is a line: orange ones may be off, and red stripes are singing with no lyrics. The space bar plays and pauses.</div>
+    <div id="kspots"></div>
     <div id="kpanel"></div>
     <div id="kleftbox"></div>
     <div id="klist" class="klist"></div>
@@ -1877,7 +1879,7 @@ function kRefresh() {
   $("#kweakb").innerHTML = weak ? `<button class="btn small" onclick="kNextWeak()">Next line to check (${weak})</button>` : "";
   $("#kundo").disabled = !KUNDO.length;
   $("#ksave").disabled = !KDIRTY;
-  kTimeline(); kList(); kPanel(); kLeftBox(); KNOW = -1; kDraw();
+  kTimeline(); kList(); kPanel(); kLeftBox(); kSpots(); KNOW = -1; kDraw();
 }
 function kTimeline() {
   const D = KE.duration;
@@ -1945,7 +1947,7 @@ function kNextWeak() {
   if (i < 0) i = KE.lines.findIndex(kWeak);
   if (i >= 0) kSelect(i, true);
 }
-function kPush() { KUNDO.push(JSON.stringify({lines: KE.lines, left: KE.left, sel: KSEL})); if (KUNDO.length > 60) KUNDO.shift(); }
+function kPush() { KUNDO.push(JSON.stringify({lines: KE.lines, left: KE.left, extra: KE.extra, sel: KSEL})); if (KUNDO.length > 60) KUNDO.shift(); }
 function kChanged(sel) {                     // keep lines in time order, keep the one picked
   KE.lines.sort((a, b) => kLs(a) - kLs(b));
   KSEL = sel ? KE.lines.indexOf(sel) : -1;
@@ -1954,7 +1956,7 @@ function kChanged(sel) {                     // keep lines in time order, keep t
 function kUndo() {
   if (!KUNDO.length) return;
   const u = JSON.parse(KUNDO.pop());
-  KE.lines = u.lines; KE.left = u.left; KSEL = u.sel; KDIRTY = true; kKeep(); kRefresh();
+  KE.lines = u.lines; KE.left = u.left; if (u.extra) KE.extra = u.extra; KSEL = u.sel; KDIRTY = true; kKeep(); kRefresh();
 }
 function kShift(d) {
   const l = KE.lines[KSEL]; if (!l) return;
@@ -2022,6 +2024,86 @@ function kAddHere() {
   setTimeout(() => $("#kaddt").focus(), 50);
 }
 async function kAddGo() { const t = $("#kaddt").value.trim(); if (!t) return; closeModal(); if (await kPlaceText(t)) toast("Added. Press “Play this line” to check it."); }
+// spots to check: singing with no lyrics on screen, and lines StoryStudio added by itself
+function kSpotList() {
+  const out = [];
+  (KE.extra || []).forEach((x, i) => out.push({t: x.s, kind: "extra", i}));
+  KE.lines.forEach((l, i) => { if (l.added) out.push({t: kLs(l), kind: "added", i}); });
+  return out.sort((a, b) => a.t - b.t);
+}
+function kSpots() {
+  const el = $("#kspots"); if (!el) return;
+  const spots = kSpotList();
+  if (!spots.length) { el.innerHTML = ""; return; }
+  const btns = h => `<span class="row" style="gap:6px;flex-shrink:0">${h}</span>`;
+  el.innerHTML = `<div class="kleft kspots"><b>Spots to check (${spots.length})</b> <span class="sub">Places StoryStudio wasn't sure about. Play each one, then choose what to do.</span>${spots.map(s => {
+    if (s.kind === "extra") {
+      const x = KE.extra[s.i], g = x.guess || {lines: []};
+      const what = g.from === "lyrics" && g.lines.length ? `It sounds like <b>${esc(g.lines.join(" / "))}</b>` : x.heard ? `It sounds like “${esc(x.heard)}”` : "";
+      return `<div class="krow"><span><span class="kt">${kFmt(x.s)}</span> Singing that isn't in the lyrics here. ${what}</span>${btns(`<button class="btn small" onclick="kSpotPlay(${x.s}, ${x.e})">▶ Play</button><button class="btn small primary" onclick="kSpotFill(${s.i})">Put lyrics here…</button><button class="btn small ghost" onclick="kSpotSkip(${s.i})">Leave it</button>`)}</div>`;
+    }
+    const l = KE.lines[s.i];
+    return `<div class="krow"><span><span class="kt">${kFmt(kLs(l))}</span> Sung again here, so StoryStudio added it: <b>${esc(kText(l))}</b></span>${btns(`<button class="btn small" onclick="kSpotPlay(${kLs(l)}, ${kLe(l)})">▶ Play</button><button class="btn small primary" onclick="kSpotOk(${s.i})">It's right</button><button class="btn small ghost" onclick="kSpotOut(${s.i})">Take it out</button>`)}</div>`;
+  }).join("")}</div>`;
+}
+function kSpotPlay(s, e) { const v = kVid(); v.currentTime = Math.max(0, s - 1); KSTOP = e + 0.8; v.play(); }
+function kSpotSkip(i) { kPush(); KE.extra.splice(i, 1); KDIRTY = true; kKeep(); kRefresh(); }
+function kSpotOk(i) { const l = KE.lines[i]; if (!l) return; kPush(); delete l.added; KDIRTY = true; kKeep(); kRefresh(); }
+function kSpotOut(i) { if (!KE.lines[i]) return; kPush(); KE.lines.splice(i, 1); kChanged(null); toast("Taken out."); }
+function kSpotFill(i) {
+  const x = KE.extra[i]; if (!x) return;
+  kVid().pause();
+  const g = x.guess || {lines: []};
+  modal(`<h2>Put lyrics at ${kFmt(x.s)}</h2><p class="sub">${g.from === "lyrics" ? "These lines of your lyrics seem to be sung again here." : g.from === "mixed" ? "Some of this is from your lyrics; the rest is what the listening AI heard, so some words may be off." : "This is what the listening AI heard there, so some words may be off."} Fix anything that's wrong, one line on each row, then put them in. StoryStudio lines the words up with the singing.</p>
+    <textarea id="kfillt" class="kin" style="width:100%;min-height:150px;resize:vertical">${esc(g.lines.join("\n"))}</textarea>
+    <div class="footerbar"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="kSpotFillGo(${i})">Put them here</button></div>`);
+  setTimeout(() => $("#kfillt") && $("#kfillt").focus(), 50);
+}
+async function kRowsInto(group, w0, w1) {     // lines already on the page, lined up again one after another in w0..w1
+  if (!group.length) return [];
+  if (w1 - w0 < 0.5 * group.length) return null;
+  let j; try { j = await api("kedit_span", {rows: group.map(l => l.words.map(w => ({t: w.t, n: w.n}))), t0: w0, t1: w1}); } catch (e) { return null; }
+  return (j.lines || []).length === group.length ? j.lines : null;
+}
+async function kSpotFillGo(i) {
+  const x = KE.extra[i]; if (!x) return;
+  const texts = $("#kfillt").value.split("\n").map(t => t.trim()).filter(Boolean);
+  if (!texts.length) { toast("Type the words that are sung there first.", true); return; }
+  closeModal();
+  // lines pulled over this singing (they were stretched to cover it) go back beside it
+  let over = KE.lines.filter(l => Math.min(kLe(l), x.e) - Math.max(kLs(l), x.s) > 0.3);
+  // a line StoryStudio added here by itself that she is now putting in herself: hers replaces it
+  const same = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const gone = over.filter(l => l.added && texts.some(t => same(t) === same(kText(l))));
+  over = over.filter(l => !gone.includes(l));
+  const clear = KE.lines.filter(l => !over.includes(l) && !gone.includes(l));
+  let t0 = Math.max(0, x.s - 0.3), t1 = Math.min(KE.duration, x.e + 0.6);
+  if (!over.length) { const nxt = clear.map(kLs).filter(t => t > x.s + 1 && t < t1); if (nxt.length) t1 = Math.min(...nxt) - 0.05; }
+  let j; try { j = await api("kedit_span", {texts, t0, t1}); } catch (e) { return; }
+  const rows = (j.lines || []).filter(w => w && w.length);
+  if (!rows.length) return;
+  const made = rows.map(words => ({words}));
+  // the lines that were over it: those before go in the room before, those after in the room
+  // after, each group lined up together so they can't land on each other
+  const a = kLs(made[0]), b = kLe(made[made.length - 1]), mid = (x.s + x.e) / 2;
+  const byStart = (p, q) => kLs(p) - kLs(q);
+  const befores = over.filter(l => (kLs(l) + kLe(l)) / 2 < mid).sort(byStart), afters = over.filter(l => !befores.includes(l)).sort(byStart);
+  const pv = clear.map(kLe).filter(t => t < a - 0.3), nx = clear.map(kLs).filter(t => t > b + 0.3);
+  const gotB = await kRowsInto(befores, pv.length ? Math.max(...pv) + 0.05 : Math.max(0, a - 6), a - 0.05);
+  const gotA = await kRowsInto(afters, b + 0.05, nx.length ? Math.min(...nx) - 0.05 : Math.min(KE.duration, b + 6));
+  if (PAGE !== "kedit" || !KE.extra.includes(x)) return;      // she moved on while it was working
+  kPush();
+  const out = [];                                             // no room beside it: not showing, to put back by hand
+  [[befores, gotB], [afters, gotA]].forEach(([group, got]) => group.forEach((l, n) => { if (got) l.words = got[n]; else out.push(l); }));
+  KE.lines = KE.lines.filter(l => !gone.includes(l) && !out.includes(l));
+  out.forEach(l => KE.left.push(kText(l)));
+  made.forEach(l => KE.lines.push(l));
+  KE.extra.splice(KE.extra.indexOf(x), 1);
+  kChanged(made[0]);
+  const el = $("#kli" + KSEL); if (el) el.scrollIntoView({block: "nearest"});
+  const n = over.length - out.length;
+  toast((made.length === 1 ? "Put in" : made.length + " lines put in") + (n ? ", and the lines around " + (made.length === 1 ? "it" : "them") + " lined up again" : "") + (out.length ? ". " + out.length + " line" + (out.length === 1 ? "" : "s") + " had no room there: see “Lines that aren't showing”" : "") + ". Play from there to check.");
+}
 function kLeave() {
   kVid() && kVid().pause();
   if (KDIRTY) toast("Your fixes are kept. Open “Fix the lyrics” again to carry on.");
@@ -2033,7 +2115,7 @@ function kStartOver() {
 }
 async function kSave() {
   kVid() && kVid().pause();
-  const j = await api("kedit_save", {lines: KE.lines.map(l => ({id: l.id, words: l.words})), left: KE.left});
+  const j = await api("kedit_save", {lines: KE.lines.map(l => ({id: l.id, words: l.words, added: !!l.added})), left: KE.left, extra: (KE.extra || []).map(x => ({s: x.s, e: x.e}))});
   try { localStorage.removeItem(kDraftKey()); } catch (e) {}
   KDIRTY = false;
   watchJob(j.job);
@@ -2090,7 +2172,7 @@ async function renderDone() {
           <button class="btn" onclick='openFile(${esc(JSON.stringify(o.folder))}, this)'>${ICON.folder} Open the folder</button>
           ${o.list ? `<button class="btn" onclick='openFile(${esc(JSON.stringify(o.list))}, this)'>${karaoke ? "Lyrics timing" : audioMode ? "Notes" : "Sound list"}</button>` : ""}
         </div>
-        ${karaoke ? `<div class="banner" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><b style="color:var(--text)">A line in the wrong place, or a word wrong?</b> Fix just those lines: play the song, click the line, and move it or change its words. Only the lyrics video is made again.</div><button class="btn primary" onclick="openKedit()">Fix the lyrics…</button></div>` : ""}
+        ${karaoke ? (o.spots ? `<div class="banner" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-color:var(--warn)"><div style="flex:1;min-width:240px"><b style="color:var(--text)">${o.spots} spot${o.spots === 1 ? "" : "s"} to check.</b> StoryStudio wasn't sure about ${o.spots === 1 ? "one place" : "a few places"}: singing with no lyrics on screen, a line it couldn't find, or a line it added because it's sung again. Play each one and fix it with a click. Only the lyrics video is made again.</div><button class="btn primary" onclick="openKedit()">Check ${o.spots === 1 ? "it" : "them"}…</button></div>` : `<div class="banner" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><b style="color:var(--text)">A line in the wrong place, or a word wrong?</b> Fix just those lines: play the song, click the line, and move it or change its words. Only the lyrics video is made again.</div><button class="btn primary" onclick="openKedit()">Fix the lyrics…</button></div>`) : ""}
         ${o.source || o.video_source ? `<div class="row" style="flex-wrap:wrap;gap:10px;margin-top:14px">
           <button class="btn" onclick="runAgain()">↻ Run it again</button>
           ${karaoke ? `<button class="btn ghost" onclick="runAgain(true)">Change the lyrics…</button>` : ""}

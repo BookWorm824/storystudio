@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ss_core import APP_DATA, NOWIN, StoryError, log
+from ss_core import APP_DATA, NOWIN, NoConnection, StoryError, log, net_trouble
 
 _models = {}
 
@@ -243,5 +243,8 @@ def ask(prompt, schema, system=None, images=None, timeout=1200):
             raise StoryError(f"ChatGPT couldn't use the model chosen in Settings "
                              f"({model_label()}). It may not be part of your plan. Open "
                              "Settings (the gear at the top) and pick another model.")
+        if net_trouble(" ".join(errs) or r.stderr or ""):   # not the AI's own words
+            raise NoConnection("ChatGPT couldn't be reached. Check the internet connection and "
+                               "try again.")
         raise StoryError("ChatGPT couldn't answer this time. Please try again.")
     return answer

@@ -38,6 +38,24 @@ class StoryError(Exception):
     """An error with a plain message that is safe to show in the window."""
 
 
+class NoConnection(StoryError):
+    """The AI couldn't be reached (the internet dropped, or its servers are busy): worth trying
+    again in a little while."""
+
+
+NET_TROUBLE = ("econnreset", "econnrefused", "econnaborted", "enotfound", "etimedout",
+               "eai_again", "enetunreach", "connection dropped", "connection error",
+               "connection was closed", "connection closed", "forcibly closed", "os error 1005",
+               "os error 1006", "os error 11001", "stream disconnected",
+               "error sending request", "failed to lookup address", "dns error", "fetch failed",
+               "socket hang up", "unable to connect", "network error", "overloaded")
+
+
+def net_trouble(text):
+    low = (text or "").lower()
+    return any(k in low for k in NET_TROUBLE)
+
+
 # ---------------------------------------------------------------------------
 # logging and settings
 # ---------------------------------------------------------------------------
@@ -473,7 +491,7 @@ def problem_report():
 
 
 def fmt_time(sec):
-    sec = max(0.0, float(sec))
+    sec = round(max(0.0, float(sec)), 1)             # rounded first: never "1:60.0"
     m, s = divmod(sec, 60)
     return f"{int(m)}:{s:04.1f}"
 

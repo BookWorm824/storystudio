@@ -5,6 +5,7 @@ in a moment from the letters the speech model heard (saved by ss_karaoke_worker.
 the lyrics video is made again when she saves.
 """
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -97,20 +98,90 @@ def view(st, settings, media_url):
     k = st["karaoke"]
     lines = []
     for n, l in enumerate(k["lines"]):
-        lines.append({"id": n, "words": [
+        lines.append({"id": n, "added": bool(l.get("added")), "words": [
             {"t": w["text"], "n": w.get("norm", ""), "s": round(float(w["start"]), 3),
              "e": round(float(w["end"]), 3), "sc": round(float(w.get("score", 1.0)), 2)}
             for w in l["words"]]})
+    texts = [l["text"] for l in k["lines"]] + [t for _, t in k.get("left_rows") or []]
     import ss_karaoke as K
     style, _rows = K.style_of(settings)
     col = lambda c: "#%02x%02x%02x" % tuple(c[:3])
     return {"lines": lines, "left": [t for _, t in k.get("left_rows") or []],
-            "extra": [{"s": x["start"], "e": x["end"], "heard": x.get("heard", "")}
+            "extra": [{"s": x["start"], "e": x["end"], "heard": x.get("heard", ""),
+                       "guess": suggest(x.get("heard", ""), texts)}
                       for x in k.get("extra") or []],
             "duration": float(st["duration"]), "clip": media_url(str(_clip(st))),
             "can_align": _em_path(st).exists(),
-            "key": f"{_dir(st)}|{_em_path(st).stat().st_mtime if _em_path(st).exists() else 0}",
+            # a draft of her fixes belongs to one making of the karaoke (the listening can be
+            # kept from one making to the next, so its date alone doesn't tell them apart)
+            "key": f"{_dir(st)}|{_em_path(st).stat().st_mtime if _em_path(st).exists() else 0}"
+                   f"|{_made(st)}",
             "base": col(style["base"]), "fill": col(style["fill"])}
+
+
+def _letters(text):
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def _made(st):
+    p = _dir(st) / "timing.json"
+    return p.stat().st_mtime if p.exists() else 0
+
+
+def suggest(heard, texts):
+    """The rows to offer for a stretch of singing that isn't in the lyrics there: what the
+    speech AI heard, a phrase a row, for her to correct. A phrase (or two or three together)
+    that sounds like a line of the lyrics becomes that line, spelled her way."""
+    import difflib
+    rows = [r.strip(" ,.;:!?") for r in re.split(r"(?<=[.!?;,])\s+", str(heard).strip())]
+    rows = [r for r in rows if _letters(r)]
+    cands = []
+    for t in texts:
+        if len(_letters(t)) >= 6 and t not in cands:
+            cands.append(t)
+
+    def line_like(text):
+        best = (0.0, None)
+        for t in cands:
+            r = difflib.SequenceMatcher(None, _letters(t), _letters(text), autojunk=False).ratio()
+            if r > best[0]:
+                best = (r, t)
+        return best
+
+    out, kinds, i = [], set(), 0
+    while i < len(rows):
+        for n in (3, 2, 1):                      # "So come little camel," + "brave and true"
+            r, t = line_like(" ".join(rows[i:i + n])) if i + n <= len(rows) else (0.0, None)
+            if r >= (0.55 if n == 1 else 0.85):
+                out.append(t)
+                kinds.add("lyrics")
+                i += n
+                break
+        else:
+            if out and kinds == {"heard"} and len(out[-1].split()) < 3:
+                out[-1] += " " + rows[i]         # no one- or two-word rows by themselves
+            else:
+                out.append(rows[i][:1].upper() + rows[i][1:])
+            kinds.add("heard")
+            i += 1
+    return {"lines": out[:8], "from": "lyrics" if kinds == {"lyrics"} else
+            "heard" if kinds <= {"heard"} else "mixed"}
+
+
+def place_lines(st, texts, t0, t1, rows=None):
+    """Several lines sung one after another between t0 and t1: each line's words with times.
+    texts: typed lines; or rows: lines already on the page ([[{t, n}]])."""
+    rows = rows if rows else [words_of(t) for t in texts or []]
+    rows = [[w for w in r if (w.get("n") or "").strip("- ")] for r in rows]
+    rows = [r for r in rows if r]
+    if not rows:
+        raise StoryError("Type the words that are sung there first.")
+    got = align_line(st, [w for r in rows for w in r], t0, t1)
+    out, i = [], 0
+    for r in rows:
+        out.append(got[i:i + len(r)])
+        i += len(r)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -205,23 +276,34 @@ def align_line(st, words, t0, t1):
     """Times for one line's words, sung between t0 and t1 (seconds). words: [{t, n}]."""
     _check(st)
     t0, t1 = max(0.0, float(t0)), min(float(st["duration"]), float(t1))
-    words = [w for w in words if (w.get("n") or "").strip()]
+    words = [w for w in words if (w.get("n") or "").strip("- ")]
     if not words:
         raise StoryError("Type the words of the line first.")
     E = _load_em(st)
     if E is None or t1 - t0 < 0.3:
         return _spread(words, t0, max(t1, t0 + 0.5 * len(words)))
     fs, vocab = E["frame_sec"], E["vocab"]
-    toks = [[vocab[c] for c in w["n"].upper() if c in vocab and c != "|"] for w in words]
+    # a hyphenated word ("RING-A-LING") is lined up part by part, and timed as one word
+    toks, owner = [], []
+    for i, w in enumerate(words):
+        parts = [[vocab[c] for c in part if c in vocab and c != "|"]
+                 for part in w["n"].upper().split("-")]
+        parts = [p for p in parts if p] or [[]]
+        toks += parts
+        owner += [i] * len(parts)
     f0 = int(t0 / fs)
     f1 = min(len(E["em"]), max(int(t1 / fs) + 1, f0 + 2))
-    got = None
-    while got is None:
-        got = force_align(E["em"][f0:f1], toks, E["blank"], E["sep"])
-        if got is None:                             # too little time: give it a bit more
+    parts_got = None
+    while parts_got is None:
+        parts_got = force_align(E["em"][f0:f1], toks, E["blank"], E["sep"])
+        if parts_got is None:                       # too little time: give it a bit more
             if f1 >= len(E["em"]):
                 return _spread(words, t0, t1)
             f1 = min(len(E["em"]), f1 + int(1.0 / fs))
+    got = []
+    for i in range(len(words)):
+        gs = [g for g, o in zip(parts_got, owner) if o == i and g]
+        got.append((gs[0][0], gs[-1][1], sum(g[2] for g in gs) / len(gs)) if gs else None)
     out = []
     for w, g in zip(words, got):
         if g:
@@ -261,9 +343,10 @@ def _fill(out, t0, t1):
 # ---------------------------------------------------------------------------
 # saving what she fixed, and making the lyrics video again
 # ---------------------------------------------------------------------------
-def save(st, lines, left):
+def save(st, lines, left, extra=None):
     """lines: [{id, words: [{t, n, s, e}]}] in any order; left: the left-out lines still not
-    placed (their text)."""
+    placed (their text); extra: the stretches of singing with no lyrics she hasn't dealt with
+    ([{s, e}]; None keeps them all)."""
     _check(st)
     k = st["karaoke"]
     dur = float(st["duration"])
@@ -288,6 +371,8 @@ def save(st, lines, left):
             0 <= l["id"] < len(k["lines"]) else {}
         new.append({"text": " ".join(w["text"] for w in ws), "words": ws,
                     "start": ws[0]["start"], "end": ws[-1]["end"], "src": old.get("src", -1)})
+        if l.get("added"):                          # still to be checked
+            new[-1]["added"] = True
     if not new:
         raise StoryError("There are no lyrics left to show.")
     new.sort(key=lambda l: l["start"])
@@ -313,7 +398,9 @@ def save(st, lines, left):
              weak=sum(1 for l in new for w in l["words"] if w.get("score", 1) < 0.15),
              left_rows=rows, left_out=[t for _, t in rows], bad_times=[], repeats=[],
              extra=[x for x in k.get("extra") or []
-                    if not any(l["start"] < x["end"] and l["end"] > x["start"] for l in new)],
+                    if not any(l["start"] < x["end"] and l["end"] > x["start"] for l in new)
+                    and (extra is None or any(abs(float(y.get("s", -9)) - x["start"]) < 0.05
+                                              for y in extra))],
              fixed=True)
     import storysound as E
     E.save(st)

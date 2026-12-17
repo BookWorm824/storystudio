@@ -386,7 +386,16 @@ def outputs_view():
             "snapshot_time": (st or {}).get("snapshot_time", ""),
             "overlay": out.get("overlay", ""), "lyrics": (st or {}).get("lyrics_text", ""),
             "source": (st or {}).get("project", ""), "seq_uid": (st or {}).get("seq_uid", ""),
-            "video_out": out.get("video_out", ""), "video_source": (st or {}).get("video", "")}
+            "video_out": out.get("video_out", ""), "video_source": (st or {}).get("video", ""),
+            "spots": karaoke_spots(st)}
+
+
+def karaoke_spots(st):
+    """How many places in the karaoke are worth a look on the fix-it page."""
+    k = (st or {}).get("karaoke") or {}
+    left = 0 if k.get("fixed") else len(k.get("left_out") or [])   # after her own fixes, the
+    return len(k.get("extra") or []) + left + \
+        sum(1 for l in k.get("lines") or [] if l.get("added"))        # lines out are her choice
 
 
 # ---------------------------------------------------------------------------
@@ -443,7 +452,13 @@ def run_job(title, work, then, phases):
     job = Job(title, phases, then)
     S.job = job
 
+    def show(msg):
+        job.msg = msg
+
     def go():
+        import ss_claude as C
+        C.JOB[0] = {"show": show, "stopped": lambda: job.stop}   # a dropped connection is
+        #                                                          waited out
         try:
             work(job.progress, lambda: job.stop, job.phase)
         except StoryError as ex:
@@ -456,6 +471,7 @@ def run_job(title, work, then, phases):
             job.error = ("Something went wrong. Details were saved to the log file in the "
                          "StoryStudio folder.")
         finally:
+            C.JOB[0] = None
             job.done = True
             try:
                 import storysound as E
@@ -760,13 +776,17 @@ def api(name, a):
         import ss_kedit as KE
         words = a.get("words") or KE.words_of(a.get("text", ""))
         return {"words": KE.align_line(S.st, words, a.get("t0", 0), a.get("t1", 0))}
+    if name == "kedit_span":                          # several lines, one after another
+        import ss_kedit as KE
+        return {"lines": KE.place_lines(S.st, a.get("texts") or [], a.get("t0", 0),
+                                        a.get("t1", 0), a.get("rows"))}
     if name == "kedit_save":
         import ss_kedit as KE
         st, s = S.st, choices()
         if S.job and not S.job.done:
             raise StoryError("StoryStudio is already working on something. Save when it has "
                              "finished.")
-        KE.save(st, a.get("lines"), a.get("left"))
+        KE.save(st, a.get("lines"), a.get("left"), a.get("extra"))
         fresh_copy(st)
         est = 20 + st["duration"] * 0.35
         return {"job": run_job("Making the lyrics video again",
@@ -1526,6 +1546,8 @@ class Handler(BaseHTTPRequestHandler):
         slow = name in SLOW_ASKS                  # AI questions that take a while: they
         if slow:                                  # don't hold up the rest of the window, and
             S.asking += 1                         # StoryStudio stays open until they finish
+        import ss_claude as C
+        C.HERE.direct = True                      # a question from the page, not part of a job
         try:
             free = slow or name in NO_LOCK
             with S.lock if not free else _nolock():
