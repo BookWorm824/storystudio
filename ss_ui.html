@@ -469,8 +469,11 @@ function renderHome() {
       </div>` : ""}`;
     return;
   }
-  const seqs = P.sequences.length > 1 ? `<div class="field">Sequence <select onchange="switchSeq(this.value)">${P.sequences.map(s => `<option value="${esc(s.uid)}" ${s.uid===P.seq_uid?"selected":""}>${esc(s.name)} (${s.duration})</option>`).join("")}</select></div>` : "";
-  $("#view").innerHTML = readyCard() + `
+  const seqs = P.sequences.length > 1 ? `<div class="field">Sequence <select onchange="switchSeq(this.value)">${P.sequences.map(s => `<option value="${esc(s.uid)}" ${s.uid===P.seq_uid?"selected":""}>${esc(s.name)} (${s.duration}${s.shots != null ? ", " + s.shots + (s.shots === 1 ? " shot" : " shots") : ""})</option>`).join("")}</select></div>` : "";
+  const wrongSeq = P.seq_other ? `<div class="card" style="border-color:var(--warn);margin-bottom:16px"><b>Is this the right sequence?</b>
+      <div class="sub" style="margin:6px 0 12px">StoryStudio is looking at the sequence “${esc(P.seq)}”, which has a picture for only ${esc(P.seq_other.picture)} of its ${esc(P.duration)}. Your movie looks like it's in “${esc(P.seq_other.name)}” (${P.seq_other.shots} shots). Anything made here goes into the sequence that's chosen.</div>
+      <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn primary" onclick='switchSeq(${esc(JSON.stringify(P.seq_other.uid))})'>Use “${esc(P.seq_other.name)}”</button><span class="sub" style="margin:0">or keep this one: you can change it under Sequence below.</span></div></div>` : "";
+  $("#view").innerHTML = readyCard() + wrongSeq + `
     <div class="card project">
       <div class="thumb" style="${P.thumb ? `background-image:url('${P.thumb}')` : ""}"><span class="len">${P.duration}</span></div>
       <div>

@@ -225,8 +225,10 @@ def open_project(path, seq_uid=None, snap=None):
     seq = next((s for s in seqs if s["uid"] == seq_uid), None) or pr.main_sequence()
     info = P.summary(seq)
     st = {"project": str(Path(path).resolve()), "seq_uid": seq["uid"], "seq_name": seq["name"],
-          "sequences": [{"uid": s["uid"], "name": s["name"], "duration": s["duration"]}
+          "sequences": [{"uid": s["uid"], "name": s["name"], "duration": s["duration"],
+                         "shots": P.pictures(s)[0], "picture": round(P.pictures(s)[1], 1)}
                         for s in seqs],
+          "seq_guess": pr.main_sequence()["uid"],
           "duration": seq["duration"], "fps": seq["fps"], "width": seq["width"],
           "height": seq["height"], "info": info, "story": find_story(path, seq["name"]),
           "export": P.find_export(path, seq), "cues": [], "stage": "opened",
@@ -1225,6 +1227,12 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
             c["source"] = "fal"                            # its description, not the picture
             pc_cues.append((c, [_job(c, gen, None, 0, max(0.6, min(6.0, length + 0.3)),
                                      takes=takes)]))
+        elif c.get("no_picture") and use_fal:              # nothing to watch there: made
+            import ss_fal                                  # from its description
+            c["source"] = "fal"
+            pc_cues.append((c, [_job(c, gen, None, 0,
+                                     max(0.6, min(ss_fal.TEXT_MAX, length + 0.3)),
+                                     takes=takes)]))
         elif c["kind"] in BEDS:
             if use_fal:                                    # one smooth loop, from its words
                 c["source"] = "fal"
@@ -1429,6 +1437,17 @@ def shot_cues(st):
             spans[-1][1] = b
         else:
             spans.append([a, b])
+    # A planned sound where the timeline has no picture (narration over black) has no shot to
+    # be made from: it is kept and made from its description, never dropped.
+    dark = [[float(s["start"]), float(s["end"])] for s in st.get("shots") or []
+            if s.get("name") == "black"]
+    blind = [] if only else [
+        c for c in effects
+        if sum(max(0.0, min(b, c["end"]) - max(a, c["start"])) for a, b in dark) >=
+        0.5 * max(0.05, c["end"] - c["start"])]
+    for c in blind:
+        c["no_picture"] = True
+    effects = [c for c in effects if not c.get("no_picture")]
     out = []
     for a, b in spans:
         mine = [c for c in effects if min(b, c["end"]) - max(a, c["start"]) >
@@ -1445,12 +1464,13 @@ def shot_cues(st):
                     "level": "medium" if any(c.get("level") in ("medium", "loud")
                                              for c in mine) else "soft",
                     "includes": [c["what"] for c in mine]})
-    cues = sorted(beds + out, key=lambda c: (c["start"], c["end"]))
+    cues = sorted(beds + out + blind, key=lambda c: (c["start"], c["end"]))
     for i, c in enumerate(cues):
         c.update(id=f"c{i + 1:03d}", keep=c.get("keep", True), source="", file="",
                  place_at=c["start"], note="")
     log("sound plan as shots:", len(out), "shots with sounds from", len(effects),
-        "planned effects;", len(beds), "backgrounds")
+        "planned effects;", len(blind), "effects where there is no picture;", len(beds),
+        "backgrounds")
     return cues
 
 
@@ -1499,7 +1519,9 @@ def within_limit(st, settings):
     import ss_fal
     versions = 2 if int(settings.get("best_of", 3)) > 1 else 1
     beds = sum(min(ss_fal.TEXT_MAX, max(4.0, c["end"] - c["start"]))
-               for c in st["cues"] if c["kind"] in BEDS)
+               for c in st["cues"] if c["kind"] in BEDS) + \
+        sum(2 * min(ss_fal.TEXT_MAX, c["end"] - c["start"] + 0.3)       # two takes each
+            for c in st["cues"] if c.get("no_picture"))
     left = limit - beds * ss_fal.PRICE[ss_fal.SFX_TEXT]
     effects = st.get("planned_effects") or []
     order = sorted(shots, key=lambda c: (-shot_importance(c, effects), c["end"] - c["start"]))
@@ -1579,8 +1601,8 @@ def _shape(st, c, sounds, motion, mfps):
             a, place = _bed(st, c, a)
         else:
             place = c["_jobs"][0]["at"]               # made against the picture: in sync
-            if c["kind"] == "voice":                  # made from words: begin on its first
-                a = a[S.onset(a):]                    # sound, right on the planned moment
+            if c["kind"] == "voice" or c.get("no_picture"):   # made from words: begin on
+                a = a[S.onset(a):]                    # its first sound, on the planned moment
             a = S.fades(S.trim_tail(a), 0.005, 0.12)
     elif c["source"] in ("freesound", "library") and c.get("_fs"):
         a = S.load48(c["_fs"])

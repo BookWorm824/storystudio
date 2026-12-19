@@ -113,15 +113,39 @@ class Project:
         out.sort(key=lambda s: -s["duration"])
         return out
 
+    def open_order(self):
+        """The sequences open as tabs in Premiere when the project was saved, in tab order
+        (their ids). Premiere doesn't save which tab was in front."""
+        if getattr(self, "_open_order", None) is None:
+            got = []
+            for el in self.root.iter():
+                if el.tag.startswith("MZ.PrefixKey.OpenSequenceGuidList."):
+                    try:
+                        got.append((int(el.tag.rsplit(".", 1)[1]), (el.text or "").strip()))
+                    except ValueError:
+                        pass
+            self._open_order = [u for _, u in sorted(got)]
+        return self._open_order
+
     def main_sequence(self):
+        """The sequence that is the movie. One named like the project wins, unless it has
+        hardly any picture and another sequence does (the first bare timeline with only the
+        narration, beside the cut with every shot): then the cut that was opened last in
+        Premiere, or the longest."""
         seqs = self.sequences()
         if not seqs:
             raise StoryError("That project has no sequence with clips in it.")
         stem = self.home.stem.lower()
-        for s in seqs:                      # one named like the project wins
-            if s["name"].lower().strip() == stem:
-                return s
-        return seqs[0]
+        named = next((s for s in seqs if s["name"].lower().strip() == stem), None)
+        full = [s for s in seqs if has_picture(s)]
+        if named and (named in full or not full):
+            return named
+        pool = full or seqs
+        tabs = self.open_order()
+        opened = [s for s in pool if s["uid"] in tabs]
+        if opened:
+            return max(opened, key=lambda s: tabs.index(s["uid"]))
+        return pool[0]
 
     def read_sequence(self, seq_el, depth=0):
         name = seq_el.findtext("Name") or "Sequence"
@@ -362,6 +386,17 @@ def picture_segments(seq):
         else:
             segs.append((a, b, top))
     return segs
+
+
+def pictures(seq):
+    """(how many shots, seconds of the sequence that have a picture)."""
+    segs = [s for s in picture_segments(seq) if s[2] is not None]
+    return len(segs), sum(b - a for a, b, _ in segs)
+
+
+def has_picture(seq):
+    """True when the sequence has a picture for at least half of its length."""
+    return pictures(seq)[1] >= 0.5 * max(0.1, seq["duration"])
 
 
 def shot_changes(seq):

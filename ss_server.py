@@ -205,13 +205,23 @@ def project_view():
     if not st or st.get("video"):
         return None
     i = st["info"]
+    # the sequence that is open here has hardly any picture, and another one has the shots:
+    # say so, since sounds made for the wrong one never reach the movie
+    me = next((s for s in st["sequences"] if s["uid"] == st["seq_uid"]), {})
+    other = next((s for s in st["sequences"] if s["uid"] == st.get("seq_guess")), None)
+    if not other or other["uid"] == st["seq_uid"] or "picture" not in me or \
+            me["picture"] >= 0.5 * max(0.1, me["duration"]):
+        other = None
     return {"name": Path(st["project"]).stem, "file": st["project"],
+            "seq_other": {"uid": other["uid"], "name": other["name"],
+                          "shots": other.get("shots", 0),
+                          "picture": fmt_time(me["picture"]).split(".")[0]} if other else None,
             "seq": st["seq_name"], "duration": fmt_time(st["duration"]),
             "seconds": st["duration"], "shots": i["shots"],
             "narration": i["dialogue_clips"], "missing": i["missing"],
             "export": Path(st["export"]).name if st.get("export") else "",
             "story": st.get("story") or "", "snapshot_time": st.get("snapshot_time", ""),
-            "sequences": [{"uid": s["uid"], "name": s["name"],
+            "sequences": [{"uid": s["uid"], "name": s["name"], "shots": s.get("shots"),
                            "duration": fmt_time(s["duration"])} for s in st["sequences"]],
             "seq_uid": st["seq_uid"], "thumb": media_url(st.get("thumb")),
             "previous": st.get("previous", {}).get("stage") in ("sounds", "finished",
