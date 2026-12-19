@@ -77,3 +77,8 @@ Claude sessions on other accounts and computers know what happened. Add entries 
 - Done with a one-off script in the scratch folder (no app code changed, no release): make_sounds() with Fal replaced by "use the files already there", the take judge replaced by "first take", then finish(). 158 of 158 sounds placed, levels and loudness set, written to "<project> (with sound).prproj", sequence rough cut v9 (158 sound clips, no missing files), plus preview and sound list. About 4 minutes. A copy of the state from before is beside it ("state before recovery.json").
 - Not done: nobody listened to the result; the best-of-two take choice was skipped (first take used).
 - Next Claude: build this into the app (resume from made sounds after a crash) and look at the crash in the take judge on the shared 8 GB card. The morning's bare-sequence "(with sound)" copy was replaced by this one (the app's normal naming).
+
+## 2026-12-19 08:12 · Nitro (account 9c68) · Which file to listen to (Old School House recovery) (v1.35.1) <!-- id:20261219-081256-9c68ed8c -->
+- Asked: "which do i listen to" (after the sounds were recovered, minutes before posting).
+- Answered: the preview video in Project Files\StoryStudio ("... rough cut v9 - with sound (preview).mp4") has the real mix (small picture, 640x360, not for posting); export from the "(with sound)" project, sequence rough cut v9.
+- No code or file changes. Still open: the owner's verdict on how the sounds came out.
