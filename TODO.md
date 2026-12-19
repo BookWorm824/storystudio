@@ -10,12 +10,10 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
-- **Old School House, sounds didn't reach your movie (1.35.1):** StoryStudio had worked on the
-  bare sequence (only the narration, no pictures) instead of your cut "rough cut v9". Press
-  "Update now", open the project again, check it says **rough cut v9** (or press the
-  **Use “… rough cut v9”** button if it asks "Is this the right sequence?"), then run **Add
-  sound effects** again. The copy made this morning ("with sound") has sounds only on the bare
-  sequence, so it can be left alone or deleted. Tell Claude how the sounds come out.
+- **Old School House, sounds after the crash:** the sounds are in **The Mystery of the Old
+  School House (with sound).prproj**, sequence **rough cut v9** (all 158, levels set). Tell
+  Claude how they sound, and whether the computer crashes again while StoryStudio is choosing
+  the best take of each sound (that is where it went down).
 - **Karaoke, better at finding every line (1.35.0):** press "Update now", then make the karaoke
   for **Sleigh Ride** again (it left out seven "Ring-a-ling" lines before; in Claude's test it
   now shows every one). If the finished page says **spots to check**, press **Check them…**:
@@ -48,6 +46,10 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## To do (Claude)
 
+- A crash or power cut while sounds are being made must not lose them: StoryStudio should pick
+  up the sounds already made (and paid for) when the project is opened again, instead of
+  starting over. Also look at why the computer went down while the best takes were being
+  chosen (the graphics card reported an error there).
 - Confirm 1.30.6 (Check for updates) and 1.30.7 (Claude sign-in) work on the second computer,
   once you report back.
 - Point `tests/check_tools.py` at the new test project once you choose one.
@@ -57,6 +59,10 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Done
 
+- 2026-12-19: "it was almost done making the sounds and then the computer crashed! $25 worth of
+  sound effects lost! please find the last one and put them in the video and fix the sound
+  levels": all 158 sounds were still on the disk. Claude finished the job from them (no new Fal
+  spending), set the levels and wrote them into the "with sound" copy, sequence rough cut v9.
 - 2026-12-19: 1.35.1: "I just did a story but it didn't put the sound effects in my movie even
   though it generated all the sounds". Cause: the project has five sequences and StoryStudio
   chose the one named like the project, which holds only the intro, a logo and the narration.
