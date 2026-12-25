@@ -10,6 +10,12 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **The StoryStudio folder is 58 GB ("is there anything that can be deleted", 2026-12-25):**
+  about 27 GB can go with nothing lost: the unused sound AI for this PC (13 GB; Fal makes your
+  sounds) and StoryStudio's working files for Grace & Jasper, Chester and the Clean Up Song
+  (14.6 GB; those projects aren't in Safe Harbor Studio any more, and their sounds were saved
+  in each project's own folder). Say yes and Claude deletes just those. Nothing has been
+  deleted yet.
 - **Karaoke, Come All Ye Faithful (1.36.0):** press "Update now", open the video again and press
   **Make karaoke** with the same lyrics (the second time on the same song is quick). In Claude's
   test every chorus line now shows where it is sung. After the last chorus, quieter voices sing
@@ -54,6 +60,10 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## To do (Claude)
 
+- StoryStudio should keep its own folder small: clear its working files when a job is finished
+  (the decoded audio of every clip is the biggest part, about 14 GB now), and give a
+  "Free up space" button in Settings that shows what can go and how big it is. Never the
+  sounds, the settings or anything in a project's folder.
 - A crash or power cut while sounds are being made must not lose them: StoryStudio should pick
   up the sounds already made (and paid for) when the project is opened again, instead of
   starting over. Also look at why the computer went down while the best takes were being
