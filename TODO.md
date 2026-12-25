@@ -10,12 +10,6 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
-- **The StoryStudio folder is 58 GB ("is there anything that can be deleted", 2026-12-25):**
-  about 27 GB can go with nothing lost: the unused sound AI for this PC (13 GB; Fal makes your
-  sounds) and StoryStudio's working files for Grace & Jasper, Chester and the Clean Up Song
-  (14.6 GB; those projects aren't in Safe Harbor Studio any more, and their sounds were saved
-  in each project's own folder). Say yes and Claude deletes just those. Nothing has been
-  deleted yet.
 - **Karaoke, Come All Ye Faithful (1.36.0):** press "Update now", open the video again and press
   **Make karaoke** with the same lyrics (the second time on the same song is quick). In Claude's
   test every chorus line now shows where it is sung. After the last chorus, quieter voices sing
@@ -77,6 +71,12 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Done
 
+- 2026-12-25: the StoryStudio folder was 58 GB ("is there anything that can be deleted"). You
+  said "Delete all 27 GB": Claude deleted the unused sound AI for this PC (12.9 GB; Fal makes
+  your sounds, and it downloads again by itself if ever used) and StoryStudio's working files
+  for Grace & Jasper, Chester and the Clean Up Song (14.6 GB; those projects had moved, and
+  their sounds are in each project's own folder). 27.6 GB freed; the folder is now 30.5 GB.
+  Nothing in any project folder was touched.
 - 2026-12-25: 1.36.0: "the karaoke line up tool does not work well... take a look at the Come All
   Ye Faithful karaoke video... it does not give the option to allow for more words" (and: "it
   isn't sung more though", which was right: the last chorus is sung as written). Cause: the
