@@ -1,5 +1,5 @@
 {
-  "version": "1.35.1",
+  "version": "1.36.0",
   "files": [
     "StoryStudio.pyw",
     "storysound.py",
@@ -40,5 +40,5 @@
     "ss_makers.py",
     "ss_youtube.py"
   ],
-  "notes": "When a Premiere project has more than one sequence, StoryStudio now opens the one with your shots in it (it had picked a bare one with only the narration, so the sounds never reached the movie), shows how many shots each sequence has, and asks “Is this the right sequence?” when the chosen one has almost no picture. Planned sounds where there is no picture are now made from their description instead of being left out."
+  "notes": "Karaoke: when one line was stretched across two sung lines (the words lit up far too slowly and a line went missing), StoryStudio now uses its second listening to put every line where it is sung, also in songs with a choir and a quiet ending. The Fix the lyrics page has a new button, “More lines are sung here…”: click a line, list everything that is sung in that stretch, and it lines them all up. A line that takes much longer than the same words do elsewhere is marked as a spot to check."
 }

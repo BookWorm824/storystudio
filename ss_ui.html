@@ -278,6 +278,7 @@ video{width:100%;border-radius:14px;background:#000;border:1px solid var(--line)
 .kli:hover{background:var(--card2)} .kli.sel{background:rgba(255,179,71,.14)} .kli.now .kt{color:var(--accent);font-weight:700}
 .kli .kt{font-variant-numeric:tabular-nums;color:var(--soft);min-width:58px}
 .kleft{margin-top:14px;padding:12px;border:1px dashed var(--warn);border-radius:12px}
+.knote{margin-top:10px;padding:8px 10px;border-left:3px solid var(--warn);border-radius:6px;background:rgba(255,170,60,.12);font-size:14px}
 .krow{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px}
 .kspots{max-height:300px;overflow:auto}.kspots .kt{font-variant-numeric:tabular-nums;color:var(--soft);margin-right:6px}
 /* getting around: the menu on the left and the "you are here" trail */
@@ -1827,6 +1828,15 @@ let KE = null, KSEL = -1, KUNDO = [], KDIRTY = false, KRAF = 0, KSTOP = 0, KNOW 
 const kLs = l => l.words[0].s, kLe = l => l.words[l.words.length - 1].e;
 const kText = l => l.words.map(w => w.t).join(" ");
 const kWeak = l => l.words.reduce((a, w) => a + (w.sc == null ? 1 : w.sc), 0) / l.words.length < 0.35;
+const kSame = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+function kLong(l) {                          // takes far longer than the same line does elsewhere in the song: how many times as long (0 = it doesn't). Not the song's last line: songs often end on a long held line
+  const me = kSame(kText(l)), d = kLe(l) - kLs(l);
+  if (me.length < 6 || l.long_ok || l === KE.lines[KE.lines.length - 1]) return 0;
+  const others = KE.lines.filter(x => x !== l && kSame(kText(x)) === me).map(x => kLe(x) - kLs(x)).filter(x => x > 1);
+  if (!others.length) return 0;
+  const ref = others.sort((a, b) => a - b)[(others.length - 1) >> 1];   // the usual one: one squeezed copy of the line doesn't make the rest "long"
+  return d >= 1.9 * ref && d - ref >= 2 ? d / ref : 0;
+}
 const kFmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60); return m + ":" + (t - m * 60).toFixed(1).padStart(4, "0"); };
 const kVid = () => $("#kv");
 function kDraftKey() { return "kedit:" + KE.key; }
@@ -1878,7 +1888,7 @@ function renderKedit() {
 }
 function kRefresh() {
   if (PAGE !== "kedit" || !$("#ktl")) return;
-  const weak = KE.lines.filter(kWeak).length;
+  const weak = KE.lines.filter(l => kWeak(l) || kLong(l)).length;
   $("#kweakb").innerHTML = weak ? `<button class="btn small" onclick="kNextWeak()">Next line to check (${weak})</button>` : "";
   $("#kundo").disabled = !KUNDO.length;
   $("#ksave").disabled = !KDIRTY;
@@ -1887,11 +1897,11 @@ function kRefresh() {
 function kTimeline() {
   const D = KE.duration;
   $("#ktl").innerHTML = (KE.extra || []).map(x => `<i class="kx" style="left:${x.s / D * 100}%;width:${Math.max(0.3, (x.e - x.s) / D * 100)}%" title="Singing with no lyrics: ${esc(x.heard)}"></i>`).join("")
-    + KE.lines.map((l, i) => `<b class="kb${kWeak(l) ? " weak" : ""}${i === KSEL ? " sel" : ""}" data-i="${i}" style="left:${kLs(l) / D * 100}%;width:${Math.max(0.4, (kLe(l) - kLs(l)) / D * 100)}%" title="${esc(kFmt(kLs(l)) + "  " + kText(l))}"></b>`).join("")
+    + KE.lines.map((l, i) => `<b class="kb${kWeak(l) || kLong(l) ? " weak" : ""}${i === KSEL ? " sel" : ""}" data-i="${i}" style="left:${kLs(l) / D * 100}%;width:${Math.max(0.4, (kLe(l) - kLs(l)) / D * 100)}%" title="${esc(kFmt(kLs(l)) + "  " + kText(l))}"></b>`).join("")
     + `<span id="kph" class="kph"></span>`;
 }
 function kList() {
-  $("#klist").innerHTML = KE.lines.map((l, i) => `<div class="kli${i === KSEL ? " sel" : ""}" id="kli${i}" onclick="kSelect(${i}, true)"><span class="kt">${kFmt(kLs(l))}</span><span style="flex:1">${esc(kText(l))}</span>${kWeak(l) ? `<span class="pill warn">check</span>` : ""}</div>`).join("");
+  $("#klist").innerHTML = KE.lines.map((l, i) => `<div class="kli${i === KSEL ? " sel" : ""}" id="kli${i}" onclick="kSelect(${i}, true)"><span class="kt">${kFmt(kLs(l))}</span><span style="flex:1">${esc(kText(l))}</span>${kLong(l) ? `<span class="pill warn">takes long</span>` : kWeak(l) ? `<span class="pill warn">check</span>` : ""}</div>`).join("");
 }
 function kLeftBox() {
   $("#kleftbox").innerHTML = KE.left.length ? `<div class="kleft"><b>Lines that aren't showing</b> <span class="sub">Play to where one is sung, pause there, then press “Put it here”.</span>${KE.left.map((t, i) => `<div class="krow"><span>${esc(t)}</span><button class="btn small" onclick="kPutLeft(${i})">Put it here</button></div>`).join("")}</div>` : "";
@@ -1909,8 +1919,10 @@ function kPanel() {
     <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
       <button class="btn small primary" onclick="kStartsHere()">It starts here (at <span id="know">${kFmt(kVid().currentTime)}</span>)</button>
       ${KE.can_align ? `<button class="btn small" onclick="kRealign()">Line it up again</button>` : ""}
+      ${KE.can_align ? `<button class="btn small${kLong(l) ? " primary" : ""}" onclick="kMore()">More lines are sung here…</button>` : ""}
       <button class="btn small ghost" onclick="kRemove()">Take this line out</button></div>
-    <div class="sub" style="margin:8px 0 0">For “It starts here”, play the song and pause right where this line starts, then press it.${KE.can_align ? " Each word is lined up with the singing from there." : ""}</div>
+    ${kLong(l) ? `<div class="knote">This line takes much longer here than the same words do elsewhere in the song. If it's sung twice here, or another line is sung before the next one shows, press <b>More lines are sung here…</b></div>` : ""}
+    <div class="sub" style="margin:8px 0 0">For “It starts here”, play the song and pause right where this line starts, then press it.${KE.can_align ? " Each word is lined up with the singing from there. If more than this one line is sung before the next line shows, press “More lines are sung here…” and put them all in." : ""}</div>
   </div>`;
 }
 function kDraw() {
@@ -1946,8 +1958,9 @@ function kSelect(i, seek) {
 function kPlayLine() { const l = KE.lines[KSEL], v = kVid(); v.currentTime = Math.max(0, kLs(l) - 1); KSTOP = kLe(l) + 0.8; v.play(); }
 function kNextWeak() {
   const t = kVid().currentTime;
-  let i = KE.lines.findIndex(l => kWeak(l) && kLs(l) > t + 0.5);
-  if (i < 0) i = KE.lines.findIndex(kWeak);
+  const chk = l => kWeak(l) || kLong(l);
+  let i = KE.lines.findIndex(l => chk(l) && kLs(l) > t + 0.5);
+  if (i < 0) i = KE.lines.findIndex(chk);
   if (i >= 0) kSelect(i, true);
 }
 function kPush() { KUNDO.push(JSON.stringify({lines: KE.lines, left: KE.left, extra: KE.extra, sel: KSEL})); if (KUNDO.length > 60) KUNDO.shift(); }
@@ -2002,6 +2015,48 @@ async function kWords() {
   if (!words || !words.length) return;
   kPush(); l.words = words; kChanged(l); toast("Words changed and lined up again.");
 }
+// more is sung in this line's stretch than the one line (it's sung twice, or a line is missing
+// after it): she lists every line sung there, and they're lined up one after another
+let KMORE = null;
+async function kMore() {
+  const l = KE.lines[KSEL]; if (!l) return;
+  kVid().pause();
+  const next = KE.lines[KSEL + 1];
+  const t0 = Math.max(0, kLs(l) - 0.3), t1 = next ? Math.max(kLe(l), kLs(next) - 0.05) : Math.min(KE.duration, kLe(l) + 8);
+  let g = {lines: []}; try { g = (await api("kedit_guess", {t0, t1})).guess || g; } catch (e) {}
+  if (PAGE !== "kedit" || KE.lines[KSEL] !== l) return;
+  const own = kText(l), me = kSame(own);
+  // a piece of this line, heard badly ("let us adore"), isn't another line; and her own line always stays in the rows
+  let rows = (g.lines || []).filter(t => { const s = kSame(t); return s === me || !(s && me.includes(s)); });
+  if (!rows.some(t => kSame(t) === me)) rows.unshift(own);
+  const heard = rows.length > 1;
+  // nothing more was heard there, but it takes two or three times as long as elsewhere: most likely it's sung that many times
+  const times = heard ? 0 : Math.min(4, Math.round(kLong(l)));
+  if (!heard) rows = times > 1 ? Array(times).fill(own) : [own];
+  KMORE = {l, t0, t1};
+  modal(`<h2>What is sung from ${kFmt(kLs(l))} to ${kFmt(t1)}?</h2><p class="sub">Put every line that's sung in this part, one line on each row: this line, and any that are sung with it before the next line shows. StoryStudio lines them up with the singing, one after another.${heard ? (g.from === "lyrics" ? " These are the lines it seems to hear there." : " This is what the listening AI heard there, so some words may be off.") + " Fix anything that's wrong." : times > 1 ? ` This line takes about ${times === 2 ? "twice" : times + " times"} as long here as it does elsewhere, so it's here ${times === 2 ? "twice" : times + " times"} to start with. Change the rows if something else is sung.` : ""}</p>
+    <textarea id="kmoret" class="kin" style="width:100%;min-height:150px;resize:vertical">${esc(rows.join("\n"))}</textarea>
+    <div class="footerbar"><button class="btn ghost" onclick="kSpotPlay(${t0 + 0.3}, ${t1 - 0.8})">▶ Play this part</button><span class="row" style="gap:8px"><button class="btn ghost" onclick="kVid().pause();closeModal()">Cancel</button><button class="btn primary" onclick="kMoreGo()">Line them up</button></span></div>`);
+  setTimeout(() => $("#kmoret") && $("#kmoret").focus(), 50);
+}
+async function kMoreGo() {
+  const m = KMORE; if (!m || !$("#kmoret")) return;
+  const texts = $("#kmoret").value.split("\n").map(t => t.trim()).filter(Boolean);
+  if (!texts.length) { toast("Type the words that are sung there first.", true); return; }
+  kVid().pause(); closeModal();
+  let j; try { j = await api("kedit_span", {texts, t0: m.t0, t1: m.t1}); } catch (e) { return; }
+  const rows = (j.lines || []).filter(w => w && w.length);
+  if (!rows.length || PAGE !== "kedit" || !KE.lines.includes(m.l)) return;
+  const made = rows.map(words => ({words}));
+  if (m.l.id != null) made[0].id = m.l.id;
+  if (made.length === 1 && kSame(kText(made[0])) === kSame(kText(m.l))) made[0].long_ok = true;   // she looked: it is just this one line
+  kPush();
+  KE.lines.splice(KE.lines.indexOf(m.l), 1, ...made);
+  // singing that had no lyrics on it and now has: no longer a spot to check
+  KE.extra = (KE.extra || []).filter(x => !made.some(l => Math.min(kLe(l), x.e) - Math.max(kLs(l), x.s) > 0.5 * (x.e - x.s)));
+  kChanged(made[0]);
+  toast(made.length === 1 ? "Lined up again. Press “Play this line” to check it." : made.length + " lines lined up, one after another. Play from there to check.");
+}
 function kRemove() {
   const l = KE.lines[KSEL]; if (!l) return;
   kPush(); KE.lines.splice(KSEL, 1); KE.left.push(kText(l)); kChanged(null);
@@ -2031,7 +2086,7 @@ async function kAddGo() { const t = $("#kaddt").value.trim(); if (!t) return; cl
 function kSpotList() {
   const out = [];
   (KE.extra || []).forEach((x, i) => out.push({t: x.s, kind: "extra", i}));
-  KE.lines.forEach((l, i) => { if (l.added) out.push({t: kLs(l), kind: "added", i}); });
+  KE.lines.forEach((l, i) => { if (l.added) out.push({t: kLs(l), kind: "added", i}); else if (kLong(l)) out.push({t: kLs(l), kind: "long", i}); });
   return out.sort((a, b) => a.t - b.t);
 }
 function kSpots() {
@@ -2046,11 +2101,13 @@ function kSpots() {
       return `<div class="krow"><span><span class="kt">${kFmt(x.s)}</span> Singing that isn't in the lyrics here. ${what}</span>${btns(`<button class="btn small" onclick="kSpotPlay(${x.s}, ${x.e})">▶ Play</button><button class="btn small primary" onclick="kSpotFill(${s.i})">Put lyrics here…</button><button class="btn small ghost" onclick="kSpotSkip(${s.i})">Leave it</button>`)}</div>`;
     }
     const l = KE.lines[s.i];
+    if (s.kind === "long") return `<div class="krow"><span><span class="kt">${kFmt(kLs(l))}</span> This line takes much longer here than it does elsewhere in the song: <b>${esc(kText(l))}</b> Is it sung twice here, or is a line missing after it?</span>${btns(`<button class="btn small" onclick="kSpotPlay(${kLs(l)}, ${kLe(l)})">▶ Play</button><button class="btn small primary" onclick="kSelect(${s.i});kMore()">More lines are sung here…</button><button class="btn small ghost" onclick="kLongOk(${s.i})">It's right</button>`)}</div>`;
     return `<div class="krow"><span><span class="kt">${kFmt(kLs(l))}</span> Sung again here, so StoryStudio added it: <b>${esc(kText(l))}</b></span>${btns(`<button class="btn small" onclick="kSpotPlay(${kLs(l)}, ${kLe(l)})">▶ Play</button><button class="btn small primary" onclick="kSpotOk(${s.i})">It's right</button><button class="btn small ghost" onclick="kSpotOut(${s.i})">Take it out</button>`)}</div>`;
   }).join("")}</div>`;
 }
 function kSpotPlay(s, e) { const v = kVid(); v.currentTime = Math.max(0, s - 1); KSTOP = e + 0.8; v.play(); }
 function kSpotSkip(i) { kPush(); KE.extra.splice(i, 1); KDIRTY = true; kKeep(); kRefresh(); }
+function kLongOk(i) { const l = KE.lines[i]; if (!l) return; kPush(); l.long_ok = true; KDIRTY = true; kKeep(); kRefresh(); }
 function kSpotOk(i) { const l = KE.lines[i]; if (!l) return; kPush(); delete l.added; KDIRTY = true; kKeep(); kRefresh(); }
 function kSpotOut(i) { if (!KE.lines[i]) return; kPush(); KE.lines.splice(i, 1); kChanged(null); toast("Taken out."); }
 function kSpotFill(i) {
@@ -2118,7 +2175,7 @@ function kStartOver() {
 }
 async function kSave() {
   kVid() && kVid().pause();
-  const j = await api("kedit_save", {lines: KE.lines.map(l => ({id: l.id, words: l.words, added: !!l.added})), left: KE.left, extra: (KE.extra || []).map(x => ({s: x.s, e: x.e}))});
+  const j = await api("kedit_save", {lines: KE.lines.map(l => ({id: l.id, words: l.words, added: !!l.added, long_ok: !!l.long_ok})), left: KE.left, extra: (KE.extra || []).map(x => ({s: x.s, e: x.e}))});
   try { localStorage.removeItem(kDraftKey()); } catch (e) {}
   KDIRTY = false;
   watchJob(j.job);
@@ -2175,7 +2232,7 @@ async function renderDone() {
           <button class="btn" onclick='openFile(${esc(JSON.stringify(o.folder))}, this)'>${ICON.folder} Open the folder</button>
           ${o.list ? `<button class="btn" onclick='openFile(${esc(JSON.stringify(o.list))}, this)'>${karaoke ? "Lyrics timing" : audioMode ? "Notes" : "Sound list"}</button>` : ""}
         </div>
-        ${karaoke ? (o.spots ? `<div class="banner" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-color:var(--warn)"><div style="flex:1;min-width:240px"><b style="color:var(--text)">${o.spots} spot${o.spots === 1 ? "" : "s"} to check.</b> StoryStudio wasn't sure about ${o.spots === 1 ? "one place" : "a few places"}: singing with no lyrics on screen, a line it couldn't find, or a line it added because it's sung again. Play each one and fix it with a click. Only the lyrics video is made again.</div><button class="btn primary" onclick="openKedit()">Check ${o.spots === 1 ? "it" : "them"}…</button></div>` : `<div class="banner" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><b style="color:var(--text)">A line in the wrong place, or a word wrong?</b> Fix just those lines: play the song, click the line, and move it or change its words. Only the lyrics video is made again.</div><button class="btn primary" onclick="openKedit()">Fix the lyrics…</button></div>`) : ""}
+        ${karaoke ? (o.spots ? `<div class="banner" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-color:var(--warn)"><div style="flex:1;min-width:240px"><b style="color:var(--text)">${o.spots} spot${o.spots === 1 ? "" : "s"} to check.</b> StoryStudio wasn't sure about ${o.spots === 1 ? "one place" : "a few places"}: singing with no lyrics on screen, a line it couldn't find, a line that takes much longer than it does elsewhere, or a line it added because it's sung again. Play each one and fix it with a click. Only the lyrics video is made again.</div><button class="btn primary" onclick="openKedit()">Check ${o.spots === 1 ? "it" : "them"}…</button></div>` : `<div class="banner" style="margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><b style="color:var(--text)">A line in the wrong place, or a word wrong?</b> Fix just those lines: play the song, click the line, and move it or change its words. Only the lyrics video is made again.</div><button class="btn primary" onclick="openKedit()">Fix the lyrics…</button></div>`) : ""}
         ${o.source || o.video_source ? `<div class="row" style="flex-wrap:wrap;gap:10px;margin-top:14px">
           <button class="btn" onclick="runAgain()">↻ Run it again</button>
           ${karaoke ? `<button class="btn ghost" onclick="runAgain(true)">Change the lyrics…</button>` : ""}

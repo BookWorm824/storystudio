@@ -1076,6 +1076,13 @@ def _finish(st, od, name, out, say):
         st["levels"].append(
             f"At {when} the song sings “{x['heard'][:120]}”, which isn't in your lyrics "
             "there. Press “Fix the lyrics” to put the words in.")
+    import ss_kedit
+    for i in ss_kedit.long_lines(k)[:3]:
+        l = k["lines"][i]
+        st["levels"].append(
+            f"“{l['text']}” at {fmt_time(l['start'])} takes much longer than the same line does "
+            "elsewhere in the song. If it's sung twice there, or a line is missing after it, "
+            "press “Fix the lyrics” and then “More lines are sung here…”.")
     bad = k.get("bad_times") or []
     if bad:
         st["levels"].append(

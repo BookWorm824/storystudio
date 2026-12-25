@@ -65,6 +65,9 @@ def main():
             from demucs.apply import apply_model
             from demucs.pretrained import get_model
             model = get_model("htdemucs").to(device).eval()
+            import random
+            random.seed(0)                           # demucs shifts the song by a random bit:
+            torch.manual_seed(0)                     # the same song now gives the same result
             mix = load(spec["audio"], model.samplerate, 2)
             wav = torch.from_numpy(mix.T.copy()).float()
             ref = wav.mean(0)
@@ -474,10 +477,70 @@ def main():
         say(event="note", text=f"line {seq[wp] + 1} doesn't seem to be sung there; left out")
         seq, got, sure = without, g, sure[:wp] + sure[wp + 1:]
 
+    import difflib
+    import re as _re
+
+    def letters(s):
+        return _re.sub(r"[^A-Z]", "", s.upper())
+
+    lyric_letters = [letters(w) for w in spec["words"]]
+    # the parts of hyphenated words too: "ring" is heard, "Ring-a-ling" is written
+    lyric_parts = [[letters(x) for x in w.split("-") if letters(x)] for w in spec["words"]]
+
+    def alike(a, b):
+        return bool(a and b) and (a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6)
+
+    def parts_of(li):
+        return [x for w in range(starts[li], starts[li] + sizes[li]) for x in lyric_parts[w]]
+
+    def heard_line(li, a, b):
+        """Each time the speech model heard line li between a and b (seconds): the words it
+        heard, in a list. It hears choirs and soft voices that the letter model can't, so this
+        is the second opinion on a line that looks stretched over two singings."""
+        ps = parts_of(li)
+        L = "".join(ps)
+        H = [(letters(w["t"]), w) for w, t in zip(heard_words, heard)
+             if a - 0.3 <= t <= b + 0.3]
+        H = [h for h in H if h[0]]
+        out, i = [], 0
+        while len(L) >= 6 and i < len(H):
+            best = None
+            for m in range(max(1, len(ps) - 2), len(ps) + 3):
+                if i + m > len(H):
+                    break
+                r = difflib.SequenceMatcher(None, L, "".join(h for h, _ in H[i:i + m]),
+                                            autojunk=False).ratio()
+                if best is None or r > best[0]:
+                    best = (r, m)
+            if best and best[0] >= 0.75:
+                out.append([w for _, w in H[i:i + best[1]]])
+                i += best[1]
+            else:
+                i += 1
+        return out
+
+    heard_whole = {}
+
+    def whole_lines_heard():
+        """Every time the speech model heard a whole written line, anywhere in the song:
+        [[its words]], in order of time. (Worked out once: it doesn't depend on the lining
+        up.)"""
+        if "all" not in heard_whole:
+            out, seen = [], set()
+            for li in range(n_written):
+                if not sizes[li] or text_of[li] in seen or len("".join(parts_of(li))) < 8:
+                    continue
+                seen.add(text_of[li])
+                out += heard_line(li, 0.0, 1e9)
+            heard_whole["all"] = sorted(out, key=lambda ws: ws[0]["s"])
+        return heard_whole["all"]
+
     # A line sung twice in a row but written once: the one copy stretches over both. It then
     # takes about twice as long as the same line does elsewhere in the song, and has about
-    # twice the letters heard in it. It gets a second copy, kept only when both copies then
-    # look like the line does elsewhere (as long, with as many letters heard).
+    # twice the letters heard in it (or the speech model heard the line twice in it: a choir
+    # leaves the letter model few clear letters). It gets a second copy, kept only when both
+    # copies then look like the line does elsewhere (as long, with as many letters heard, or
+    # heard there by the speech model).
     def clear_in(sp):
         return int(clear[int(sp[0] / frame_sec):int(sp[1] / frame_sec) + 1].sum())
 
@@ -500,8 +563,10 @@ def main():
             ref_d = min(x[0] for x in sib)           # the quickest unhurried copy
             ref_c = sorted(x[1] for x in sib)[len(sib) // 2]
             d, c = info[p]
-            if d >= 1.7 * ref_d and d - ref_d >= 1.0 and c >= 1.6 * max(2, ref_c) and \
-                    (best is None or d / ref_d > best[0]):
+            if d >= 1.7 * ref_d and d - ref_d >= 1.0 and \
+                    (best is None or d / ref_d > best[0]) and \
+                    (c >= 1.6 * max(2, ref_c) or
+                     len(heard_line(seq[p], *span(got, p, seq)[:2])) >= 2):
                 best = (d / ref_d, p, ref_d, ref_c)
         if not best:
             break
@@ -524,8 +589,10 @@ def main():
             g = align(cand)
             run = [span(g, q, cand) for q in range(a, b + 1 + k)] if g else []
             new = run[p - a:p - a + 1 + k]
+            # the speech model heard this line in each of the new places
+            said = bool(g) and all(sp and heard_line(orig, sp[0], sp[1]) for sp in new)
             good = bool(g) and all(sp and sp[1] - sp[0] >= 0.5 * ref_d for sp in run) and \
-                all(clear_in(sp) >= max(2, 0.25 * ref_c) for sp in run) and \
+                (said or all(clear_in(sp) >= max(2, 0.25 * ref_c) for sp in run)) and \
                 sum(1 for sp in run if sp[1] - sp[0] >= 1.7 * ref_d) < len(long) and \
                 len(crammed(g, cand)) <= len(crammed(got, seq))
             def match_in(sp):                        # clearly heard letters the line's own
@@ -533,10 +600,11 @@ def main():
                 return int(((path[0][f0:f1] == heard_letter[f0:f1]) & clear[f0:f1]).sum())
             # ...and the copies are the words sung there: a line stretched over OTHER words (a
             # verse missing from the lyrics) has plenty of letters heard in it, but not its own
-            good = good and all(match_in(sp) >= 0.45 * clear_in(sp) for sp in run
-                                if clear_in(sp) >= 8 and sp[1] - sp[0] < 1.7 * ref_d)
+            good = good and (said or all(match_in(sp) >= 0.45 * clear_in(sp) for sp in run
+                                         if clear_in(sp) >= 8 and sp[1] - sp[0] < 1.7 * ref_d))
             say(event="debug", text=f"line {orig + 1} takes {info[p][0]:.1f} s ({ref_d:.1f} s "
-                                    f"elsewhere): {k} more of it fits {good}")
+                                    f"elsewhere): {k} more of it fits {good}, heard there {said}: "
+                                    f"{[sp and (round(sp[0], 1), round(sp[1], 1)) for sp in run]}")
             if good:
                 seq, got, done = cand, g, True
                 no_split = {q + k if q > p else q for q in no_split}
@@ -552,19 +620,6 @@ def main():
     # light up at the wrong time. Found by comparing what the speech model heard with the
     # lyric shown at that moment; then that stretch is kept free of lyrics and they're lined
     # up again, kept only if it agrees better with what was heard everywhere else.
-    import difflib
-    import re as _re
-
-    def letters(s):
-        return _re.sub(r"[^A-Z]", "", s.upper())
-
-    lyric_letters = [letters(w) for w in spec["words"]]
-    # the parts of hyphenated words too: "ring" is heard, "Ring-a-ling" is written
-    lyric_parts = [[letters(x) for x in w.split("-") if letters(x)] for w in spec["words"]]
-
-    def alike(a, b):
-        return bool(a and b) and (a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6)
-
     def heard_vs_shown(got, seq):
         """For each heard word: True = a lyric word like it is shown there, False = not,
         None = too short to judge."""
@@ -692,6 +747,16 @@ def main():
                                   "heard": " ".join(
                                       x["t"] for x in heard_words
                                       if g[0]["s"] - 0.05 <= x["s"] <= g[-1]["e"])[:200]})
+        # a whole line of the lyrics heard where no lyrics are showing, however short it is
+        # ("Christ the Lord!" sung once more than it's written)
+        free_ids = {id(w) for w in free}
+        for ws in whole_lines_heard():
+            n_free = sum(1 for w in ws if id(w) in free_ids)
+            if len(ws) >= 2 and n_free >= max(2, 0.6 * len(ws)) and not any(
+                    x["start"] - 1 <= ws[0]["s"] <= x["end"] + 1 or
+                    ws[0]["s"] <= x["start"] <= ws[-1]["e"] for x in spans_out):
+                spans_out.append({"start": round(ws[0]["s"], 2), "end": round(ws[-1]["e"], 2),
+                                  "kind": "again", "heard": " ".join(x["t"] for x in ws)[:200]})
         return sorted(spans_out, key=lambda x: x["start"])
 
     put_back = []
@@ -795,9 +860,6 @@ def main():
     # A lyric line that is heard again where it isn't written (the singer repeats a line, or a
     # few): it goes there too. Found from what the speech model heard in a stretch of singing
     # with no lyrics on it, and kept only when the lines explain the letters heard there.
-    def parts_of(li):
-        return [x for w in range(starts[li], starts[li] + sizes[li]) for x in lyric_parts[w]]
-
     def lines_heard(words):
         """The lyric lines these heard words sound like, in order: [(line, seconds)]."""
         H = [(letters(w["t"]), w["s"]) for w in words]
@@ -879,8 +941,15 @@ def main():
             before, cram0, wrong0 = explained(), len(crammed(got, seq)), n_wrong(got, seq)
             best = None
             # lines stretched over this singing may belong before it or after it: try both
-            for p in sorted({max(0, p0 - 1), p0, min(len(seq), p0 + 1)} if covered_wrong
-                            else {p0}):
+            tries = {max(0, p0 - 1), p0, min(len(seq), p0 + 1)} if covered_wrong else {p0}
+            if not covered_wrong and p0 and inside:
+                # the line showing just before it can be stretched right across this singing
+                # (its first word came early, the rest late): then these lines go before it
+                sp = span(got, p0 - 1, seq)
+                # (not when she typed that line's time: the new lines' time would push it aside)
+                if sp and sp[1] >= inside[-1]["e"] - 0.5 and hint_of(seq[p0 - 1]) is None:
+                    tries.add(p0 - 1)
+            for p in sorted(tries):
                 use = list(new)
                 if covered_wrong:
                     # the run of mismatched words often runs on into lines that are written
@@ -925,6 +994,43 @@ def main():
             break
     em = keep_em
 
+    # Which of the lines sung are the "added" ones: the lyrics as written are matched to the
+    # lines as sung, in order, and what's left over is the extra singing. So when a chorus is
+    # sung as written and then a line or two of it once more, the lines at the end are marked
+    # (for her to keep or take out), not the ones in the middle that happened to get the copy.
+    line_id = [clone_of.get(li, li) for li in seq]
+    is_copy = [li in clone_of for li in seq]
+    if any(is_copy):
+        in_seq = set(seq)
+        written = [li for li in range(n_written) if li in in_seq]
+        # the longest run of written lines found in order among the sung ones, each as early as
+        # it can be: so the leftovers are the later singing, wherever in the song it comes
+        wt, st_ = [text_of[li] for li in written], [text_of[li] for li in seq]
+        nw, ns = len(wt), len(st_)
+        best = [[0] * (ns + 1) for _ in range(nw + 1)]
+        for i in range(nw - 1, -1, -1):
+            for j in range(ns - 1, -1, -1):
+                best[i][j] = best[i + 1][j + 1] + 1 if wt[i] == st_[j] else \
+                    max(best[i + 1][j], best[i][j + 1])
+        match, i, j = {}, 0, 0
+        while i < nw and j < ns:
+            if wt[i] == st_[j]:
+                match[j] = written[i]
+                i, j = i + 1, j + 1
+            elif best[i + 1][j] >= best[i][j + 1]:
+                i += 1
+            else:
+                j += 1
+        for text in {text_of[li] for li in seq if li in clone_of}:
+            pos = [q for q, li in enumerate(seq) if text_of[li] == text]
+            n = sum(1 for q in pos if is_copy[q])
+            left = [q for q in pos if q not in match]
+            if len(left) >= n:
+                for q in pos:
+                    is_copy[q] = q in left[-n:]
+                    if q in match:
+                        line_id[q] = match[q]
+
     out_lines = []
     for p, li in enumerate(seq):
         ws = []
@@ -939,7 +1045,7 @@ def main():
                     a = min(b - 0.12, u1 + 0.3)
             ws.append({"start": round(a, 3), "end": round(b, 3),
                        "score": round(sum(w["score"]) / len(w["score"]), 3)})
-        out_lines.append({"line": clone_of.get(li, li), "words": ws, "copy": li in clone_of})
+        out_lines.append({"line": line_id[p], "words": ws, "copy": is_copy[p]})
     Path(spec["out"]).write_text(json.dumps({
         "lines": out_lines, "dropped_lines": dropped, "unsung": unsung(got) if heard else [],
         "put_back": [clone_of.get(x, x) for x in put_back], "bad_hints": bad_hints + [

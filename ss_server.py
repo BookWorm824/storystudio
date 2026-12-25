@@ -404,7 +404,8 @@ def karaoke_spots(st):
     """How many places in the karaoke are worth a look on the fix-it page."""
     k = (st or {}).get("karaoke") or {}
     left = 0 if k.get("fixed") else len(k.get("left_out") or [])   # after her own fixes, the
-    return len(k.get("extra") or []) + left + \
+    import ss_kedit as KE
+    return len(k.get("extra") or []) + left + len(KE.long_lines(k)) + \
         sum(1 for l in k.get("lines") or [] if l.get("added"))        # lines out are her choice
 
 
@@ -790,6 +791,9 @@ def api(name, a):
         import ss_kedit as KE
         return {"lines": KE.place_lines(S.st, a.get("texts") or [], a.get("t0", 0),
                                         a.get("t1", 0), a.get("rows"))}
+    if name == "kedit_guess":                         # what seems to be sung in a stretch
+        import ss_kedit as KE
+        return {"guess": KE.guess(S.st, a.get("t0", 0), a.get("t1", 0))}
     if name == "kedit_save":
         import ss_kedit as KE
         st, s = S.st, choices()

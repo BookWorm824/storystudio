@@ -10,6 +10,14 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **Karaoke, Come All Ye Faithful (1.36.0):** press "Update now", open the video again and press
+  **Make karaoke** with the same lyrics (the second time on the same song is quick). In Claude's
+  test every chorus line now shows where it is sung. After the last chorus, quieter voices sing
+  "O come, let us adore Him, Christ the Lord" once more (3:20 to 3:33): StoryStudio shows those
+  two lines too and lists them under **spots to check**; **Take it out** removes one with a
+  click if you don't want it on screen. If a line ever lights up far too slowly again, click it
+  on the Fix the lyrics page and press **More lines are sung here…**. Tell Claude how it comes
+  out, and whether those quiet voices at the end are really there.
 - **Old School House, sounds after the crash:** the sounds are in **The Mystery of the Old
   School House (with sound).prproj**, sequence **rough cut v9** (all 158, levels set). Tell
   Claude how they sound, and whether the computer crashes again while StoryStudio is choosing
@@ -59,6 +67,14 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Done
 
+- 2026-12-25: 1.36.0: "the karaoke line up tool does not work well... take a look at the Come All
+  Ye Faithful karaoke video... it does not give the option to allow for more words" (and: "it
+  isn't sung more though", which was right: the last chorus is sung as written). Cause: the
+  choir is hard for the letter listening to hear, and quieter, clearer voices repeat two lines
+  after the last chorus, so the tool put two chorus lines on those and stretched one line over
+  two. Now the second listening is used to put every line where it is sung; the Fix the lyrics
+  page has **More lines are sung here…** (list everything sung in a stretch and it lines them
+  up); a line that takes much longer than the same words elsewhere is marked to check.
 - 2026-12-19: "it was almost done making the sounds and then the computer crashed! $25 worth of
   sound effects lost! please find the last one and put them in the video and fix the sound
   levels": all 158 sounds were still on the disk. Claude finished the job from them (no new Fal

@@ -98,7 +98,8 @@ def view(st, settings, media_url):
     k = st["karaoke"]
     lines = []
     for n, l in enumerate(k["lines"]):
-        lines.append({"id": n, "added": bool(l.get("added")), "words": [
+        lines.append({"id": n, "added": bool(l.get("added")), "long_ok": bool(l.get("long_ok")),
+                      "words": [
             {"t": w["text"], "n": w.get("norm", ""), "s": round(float(w["start"]), 3),
              "e": round(float(w["end"]), 3), "sc": round(float(w.get("score", 1.0)), 2)}
             for w in l["words"]]})
@@ -121,6 +122,27 @@ def view(st, settings, media_url):
 
 def _letters(text):
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def long_lines(k):
+    """The lines that take far longer than the same words do elsewhere in the song (their
+    place in k["lines"]): most likely the line is sung twice there, or a line is missing after
+    it and this one was stretched over it. Not the ones she has said are right, and not the
+    last line of the song (songs often end on a long held line). (The same rule as kLong on
+    the page.)"""
+    out, lines = [], k.get("lines") or []
+    for i, l in enumerate(lines[:-1]):
+        me, d = _letters(l["text"]), l["end"] - l["start"]
+        if len(me) < 6 or l.get("long_ok"):
+            continue
+        others = [x["end"] - x["start"] for x in lines if x is not l and _letters(x["text"]) == me]
+        others = [x for x in others if x > 1]
+        if not others:
+            continue
+        ref = sorted(others)[(len(others) - 1) // 2]     # the usual one: one squeezed copy of
+        if d >= 1.9 * ref and d - ref >= 2:              # the line doesn't make the rest "long"
+            out.append(i)
+    return out
 
 
 def _made(st):
@@ -166,6 +188,62 @@ def suggest(heard, texts):
             i += 1
     return {"lines": out[:8], "from": "lyrics" if kinds == {"lyrics"} else
             "heard" if kinds <= {"heard"} else "mixed"}
+
+
+def heard_between(st, t0, t1):
+    """The words the speech AI heard in the song between t0 and t1 (kept from when the karaoke
+    was made; none for karaoke made by an older StoryStudio)."""
+    try:
+        words = json.loads((_dir(st) / "heard.json").read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return []
+    return [str(w.get("t", "")) for w in words
+            if float(t0) <= (float(w["s"]) + float(w["e"])) / 2 <= float(t1)]
+
+
+def guess(st, t0, t1):
+    """The lines that seem to be sung between t0 and t1, for "More lines are sung here": the
+    words heard there, matched to the lines of the lyrics word by word (a line sung twice in a
+    row is found twice). {lines: [text], from: "lyrics" | "heard" | "mixed" | ""}."""
+    import difflib
+    _check(st)
+    k = st["karaoke"]
+    cands = []
+    for t in [l["text"] for l in k["lines"]] + [t for _, t in k.get("left_rows") or []]:
+        if len(_letters(t)) >= 4 and t not in cands:
+            cands.append(t)
+    heard = [w for w in heard_between(st, t0, t1) if _letters(w)]
+    out, kinds, loose, i = [], set(), [], 0
+
+    def flush():
+        if len(loose) == 1:                      # one stray word is more often a mis-hearing
+            del loose[:]
+        if loose:
+            row = " ".join(loose).strip(" ,.;:!?")
+            out.append(row[:1].upper() + row[1:])
+            kinds.add("heard")
+            del loose[:]
+    while i < len(heard) and len(out) < 12:
+        best = (0.0, None, 0)
+        for t in cands:
+            n = len(t.split())
+            # (near the end of what was heard, a line can be cut short: try what is left)
+            for m in sorted({min(m, len(heard) - i) for m in range(max(1, n - 2), n + 3)}):
+                r = difflib.SequenceMatcher(None, _letters(t), _letters("".join(heard[i:i + m])),
+                                            autojunk=False).ratio()
+                if r > best[0]:
+                    best = (r, t, m)
+        if best[0] >= 0.7:
+            flush()
+            out.append(best[1])
+            kinds.add("lyrics")
+            i += best[2]
+        else:
+            loose.append(heard[i])
+            i += 1
+    flush()
+    return {"lines": out, "from": "" if not out else "lyrics" if kinds == {"lyrics"} else
+            "heard" if kinds == {"heard"} else "mixed"}
 
 
 def place_lines(st, texts, t0, t1, rows=None):
@@ -373,6 +451,8 @@ def save(st, lines, left, extra=None):
                     "start": ws[0]["start"], "end": ws[-1]["end"], "src": old.get("src", -1)})
         if l.get("added"):                          # still to be checked
             new[-1]["added"] = True
+        if l.get("long_ok"):                        # it takes long, and she said that's right
+            new[-1]["long_ok"] = True
     if not new:
         raise StoryError("There are no lyrics left to show.")
     new.sort(key=lambda l: l["start"])
