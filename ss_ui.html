@@ -115,6 +115,10 @@ select{background:var(--card2);border:1px solid var(--line);border-radius:9px;pa
 /* review */
 .rhead{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:16px}
 .banner{padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--soft);font-size:14px;margin-bottom:14px}
+.llist{margin-top:12px;max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.lrow{display:grid;grid-template-columns:auto 62px 1fr auto;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
+.lrow:last-child{border-bottom:0}.lrow.made{opacity:.55;cursor:default}.lrow .tm{color:var(--soft);font-variant-numeric:tabular-nums}
+.lrow .lw{min-width:0}.lrow .lw b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lrow .lw small{color:var(--soft);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
 .filters .chip{cursor:pointer}
 .filters .chip.on{color:#1b1206;background:var(--grad);border-color:transparent;font-weight:600}
@@ -1727,7 +1731,7 @@ function watchJob(first) {
     draw(j);
     if (j.done) {
       clearInterval(polling); polling = null;
-      if (j.failed) { if (j.error === "Stopped.") toast(j.error, true); else setTimeout(() => showProblem(j.error), 50); if (CHAIN) { CHAIN = null; chainBar("<span>The plan stopped because a step didn't finish. Everything done before it is saved.</span>"); } if (j.then === "audit" && A && j.title === "Looking at what you said") { renderAudit(); return; } if (j.then === "fb_prompts" && F) { fbKeep(); return; } if (j.then === "change_sound" && P) { renderHome(); setupChange(); return; } if (j.then === "youtube") { ytBack(); return; } if (j.then === "script" && SBR && j.title.startsWith("Finding")) { renderScript(); return; } goHome(); return; }
+      if (j.failed) { if (j.error === "Stopped.") toast(j.error, true); else setTimeout(() => showProblem(j.error), 50); if (CHAIN) { CHAIN = null; chainBar("<span>The plan stopped because a step didn't finish. Everything done before it is saved.</span>"); } if (j.then === "audit" && A && j.title === "Looking at what you said") { renderAudit(); return; } if (j.then === "fb_prompts" && F) { fbKeep(); return; } if (j.then === "change_sound" && P) { renderHome(); setupChange(); return; } if (j.then === "youtube") { ytBack(); return; } if (j.then === "script" && SBR && j.title.startsWith("Finding")) { renderScript(); return; } if (j.then === "review" && R && j.title.startsWith("Listening")) { renderReview(); return; } goHome(); return; }
       if (j.then === "fb_prompts") { F = (await api("feedback")).feedback; fbFilter = "redo"; fbKeep(); toast("The new prompts are under each note"); return; }
       if (j.then === "review") { R = (await api("review")).review; filter = ""; renderReview(); }
       else if (j.then === "done") renderDone();
@@ -1755,6 +1759,7 @@ function renderReview() {
       <div class="row">${missing ? `<button class="btn" onclick="makeMissing()">Make the ${missing} missing</button>` : ""}<button class="btn primary big" onclick="finish()">Put them in my movie ${arrow()}</button></div></div>
     ${missing ? `<div class="banner" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;${R.fal_out ? "border-color:var(--warn,#f2b84b)" : ""}"><div style="flex:1;min-width:260px"><b style="color:var(--text)">${R.fal_out ? "Your Fal account ran out of credit." : `${missing} sound${missing === 1 ? " isn't" : "s aren't"} made yet.`}</b> ${R.fal_out ? `${missing} sound${missing === 1 ? " wasn't" : "s weren't"} made. ` : ""}You can make ${missing === 1 ? "it" : "them"} now for free, from real recorded sounds in Adobe's free sound library (no account, no credit). They go on the same moments, but they don't watch the picture the way Fal does, so give them a listen.${R.fal_out ? " Or add credit at fal.ai (Dashboard, then Billing) and press “Make the missing”." : ""}</div><button class="btn primary" onclick="freeSounds(this)">Use free sound effects</button></div>` : ""}
     ${(R.notice || R.notes) ? `<div class="banner">${esc(R.notice && !R.fal_out ? R.notice + " " : "")}${esc(R.notes)}</div>` : ""}
+    ${listenCard()}
     ${R.can_voice ? `<div class="banner" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><b style="color:var(--text)">The characters' own sounds (never words).</b> ${R.voices ? `This cartoon has ${R.voices} of them (the “Character sound” ones below).` : `Little wordless noises (a gasp, excited chittering, straining grunts, a sigh) that let the viewer hear what a character feels, thinks and means to do. Nobody speaks.`} They are made with Fal from a description, usually for less than a dollar. Nothing else is made again.</div><button class="btn" onclick="addVoices(this)">${R.voices ? "Do the characters' sounds again" : "Add the characters' sounds"}</button></div>` : ""}
     <div class="filters">
       <span class="chip ${!filter?"on":""}" onclick="setFilter('')">All ${R.cues.length}</span>
@@ -1764,6 +1769,34 @@ function renderReview() {
       <button class="btn ghost" onclick="setAll(false)">Turn ${filter ? esc(filter).toLowerCase() : "all"} off</button>
     </div>
     <div class="list">${shown.map(itemHtml).join("")}</div>`;
+}
+// ChatGPT's hearing model listens to the mix and suggests level changes; nothing changes until "Make the ticked changes"
+let LOFF = {}, LFOR = "";                       // change id -> ticked or not, where the user changed it (for one listening)
+function listenOn(c) { return c.id in LOFF ? LOFF[c.id] : c.on; }
+function listenCard() {
+  const L = R.listen; if (!L || !L.show) return "";
+  if (LFOR !== L.round) { LOFF = {}; LFOR = L.round; }      // another movie or another listening: its own ticks
+  const made = R.cues.filter(c => c.made && c.keep).length;
+  if (!L.heard) {
+    if (!made) return "";
+    return `<div class="banner" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><b style="color:var(--text)">Have ChatGPT listen to the mix.</b> ${L.model ? esc(L.model) : "ChatGPT's newest model"} can hear. It listens to your whole movie beside the pictures, then lists the sounds it couldn't hear, the ones that are too loud, and whether the music and the background sit right${L.spoken ? " under the voices" : ""}. About ${L.minutes} minute${L.minutes === 1 ? "" : "s"}; it uses some of your ChatGPT plan and no Fal credit. Nothing changes until you say so.${L.why ? ` <b style="color:var(--text)">${esc(L.why)}</b>` : ""}</div><button class="btn primary" onclick="startListen()">Listen to the mix</button></div>`;
+  }
+  const todo = L.changes.filter(c => !c.done), done = L.changes.length - todo.length, ticked = todo.filter(listenOn).length;
+  const row = c => `<label class="lrow ${c.done ? "made" : ""}"><input type="checkbox" ${c.done ? "checked disabled" : listenOn(c) ? "checked" : ""} onchange="LOFF['${c.id}']=this.checked;listenCount()"><span class="tm">${c.time}</span><span class="lw"><b>${esc(c.what)}</b><small>${c.type === "move" ? "may be out of place" : esc(c.heard)}${c.like ? " · sounds like: " + esc(c.like) : ""}</small></span><span class="pill ${c.done ? "" : "new"}">${c.done ? "Done: " : ""}${esc(c.does)}</span></label>`;
+  return `<div class="card" style="margin-bottom:14px">
+    <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px"><div><b>What ${esc(L.model || "ChatGPT")} heard</b><div class="sub" style="margin:2px 0 0">Listened ${esc(L.when)}. ${L.missed ? `<b style="color:var(--text)">${L.missed} of ${L.parts} parts couldn't be listened to${L.missed_why ? " (" + esc(L.missed_why) + ")" : ""}, so nothing is suggested there; “Listen again” tries once more.</b> ` : ""}${L.changes.length ? `${todo.length} change${todo.length === 1 ? "" : "s"} suggested${done ? `, ${done} already made` : ""}.` : L.missed ? "Nothing to change in the parts it heard." : "It found nothing to change: every sound could be heard and nothing was too loud."} It judges loudness well and timing only roughly, so small changes and moves are offered without a tick.</div></div>
+      <div class="row" style="gap:8px">${todo.length ? `<button class="btn primary" id="lgo" ${ticked ? "" : "disabled"} onclick="listenApply(this)">Make the ${ticked} ticked change${ticked === 1 ? "" : "s"}</button>` : ""}<button class="btn" onclick="startListen()">Listen again</button></div></div>
+    ${L.changes.length ? `<div class="llist">${L.changes.map(row).join("")}</div>` : ""}
+    ${L.notes.length ? `<details style="margin-top:10px"><summary>${L.notes.length} other thing${L.notes.length === 1 ? "" : "s"} it noticed</summary><ul class="notes">${L.notes.map(n => `<li><b>${n.time}</b> ${esc(n.what)}</li>`).join("")}</ul></details>` : ""}
+  </div>`;
+}
+function listenCount() { const b = $("#lgo"); if (!b || !R.listen) return; const n = R.listen.changes.filter(c => !c.done && listenOn(c)).length; b.textContent = `Make the ${n} ticked change${n === 1 ? "" : "s"}`; b.disabled = !n; }
+async function startListen() { let j; try { j = await api("start_listen"); } catch (e) { return; } watchJob(j.job); }
+async function listenApply(btn) {
+  const ids = R.listen.changes.filter(c => !c.done && listenOn(c)).map(c => c.id); if (!ids.length) return;
+  btn.disabled = true; btn.textContent = "Making the changes…";
+  let j; try { j = await api("listen_apply", {ids}); } catch (e) { btn.disabled = false; listenCount(); return; }
+  R = j.review; renderReview(); toast(j.changed + (j.changed === 1 ? " change made." : " changes made.") + " “Put them in my movie” uses the new levels.");
 }
 function itemHtml(c) {
   return `<div class="item ${c.keep?"":"off"}" id="it_${c.id}">

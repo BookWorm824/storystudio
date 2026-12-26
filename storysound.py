@@ -284,7 +284,18 @@ def _keep_in_spans(cues, spans):
             _in_spans(float(c.get("start", 0)), spans, 0.2)]
 
 
+def forget_listening(st):
+    """A new run starts from the project again: what an earlier listening changed (its list,
+    and the music level it set) belongs to the old run and is dropped."""
+    gain = st.pop("listen_gain", None) or {}
+    for c in st.get("clips") or []:
+        if str(c.get("id")) in gain and "level_db" in c:
+            c["level_db"] = round(c["level_db"] - gain[str(c["id"])], 1)
+    st.pop("listen", None)
+
+
 def analyze(st, settings, progress=None, cancel=None):
+    forget_listening(st)
     work = Path(st["work"])
     _keep_made_run(st)
     seq = _sequence(st)
@@ -1679,6 +1690,7 @@ def fix_audio(st, settings, progress=None, cancel=None):
     effects, double-checks sounds StoryStudio made before (remaking any that came out
     clipped, silent or not matching their description), then writes the project copy and
     a preview."""
+    forget_listening(st)
     work = Path(st["work"])
     seq = _sequence(st)
     st["mode"] = "audio"
@@ -1824,6 +1836,22 @@ def finish(st, settings, progress=None, cancel=None, label="with sound"):
     return outputs
 
 
+def cue_gain(c, db):
+    """Turns one made sound up or down in its own file (kept under full scale)."""
+    x = S.load48(c["file"])
+    if not len(x):                 # unreadable just now (still syncing, open in another
+        raise StoryError(          # program): never write an empty file over a made sound
+            f"StoryStudio couldn't read the sound “{c['what']}” just now. Try again in a "
+            "moment.")
+    x = x * (10 ** (float(db) / 20))
+    peak = float(np.abs(x).max())
+    if peak > 0.97:
+        x *= 0.97 / peak
+    S.write_wav(x, c["file"])
+    c["gain_extra"] = c.get("gain_extra", 0) + float(db)
+    c["v"] = c.get("v", 0) + 1                     # makes the window reload the sound
+
+
 def preview_moment(st, c, pad=2.5):
     """A few seconds of the movie with this one sound mixed in, to check it."""
     work = Path(st["work"])
@@ -1944,7 +1972,8 @@ def write_premiere(st, kept, label="with sound"):
     path, _ = W.write_project(src, st["seq_uid"], tracks, out, out_dir(st),
                               repoint=st.get("audio_map") or None,
                               reset=st.get("reset_items") or None,
-                              detach=st.get("clip_files") or None)
+                              detach=st.get("clip_files") or None,
+                              nudge=st.get("listen_gain") or None)
     return path
 
 
@@ -1994,5 +2023,8 @@ def write_list(st, kept, path):
     credits = [c["credit"] for c in kept if c.get("credit")]
     if credits:
         lines += ["Credits to put in your video description:"] + [f"  {x}" for x in credits]
+    if st.get("listen"):                      # what the hearing AI heard, and what was changed
+        import ss_listen
+        lines += ss_listen.report(st)
     Path(path).write_text("\n".join(lines), encoding="utf8")
     return str(path)

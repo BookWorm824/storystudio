@@ -18,7 +18,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 MODULES = ["ss_claude", "ss_script", "ss_clips", "ss_place", "ss_feedback", "ss_audit",
-           "ss_change", "ss_karaoke", "storysound", "ss_makers", "ss_youtube"]
+           "ss_change", "ss_karaoke", "storysound", "ss_makers", "ss_youtube", "ss_listen"]
 NOT_ALLOWED = {"minItems", "maxItems", "minimum", "maximum", "pattern", "format", "default",
                "oneOf", "allOf", "not", "minLength", "maxLength", "uniqueItems", "const",
                "patternProperties", "if", "then", "else"}

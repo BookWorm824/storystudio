@@ -42,7 +42,8 @@ def models():
         r = subprocess.run([exe, "debug", "models"], capture_output=True, text=True,
                            encoding="utf8", errors="replace", timeout=30, env=_env(), **NOWIN)
         out = [{"id": m["slug"], "name": m.get("display_name") or m["slug"],
-                "note": (m.get("description") or "").strip()}
+                "note": (m.get("description") or "").strip(),
+                "hears": "audio" in (m.get("input_modalities") or [])}
                for m in json.loads(r.stdout).get("models", [])
                if m.get("slug") and m.get("visibility", "list") == "list"]
     except Exception as ex:
@@ -51,6 +52,15 @@ def models():
     if out:
         _models["list"] = out
     return out
+
+
+def hearing_model():
+    """A model on this ChatGPT account that can hear sound, "" when there is none: the one
+    chosen in Settings when it can hear, otherwise the best one that can (GPT-6.3 Astra was the
+    first). Asked from Codex itself, so a newer one is picked up without an update."""
+    can = [m["id"] for m in models() if m.get("hears")]
+    mine = model()
+    return mine if mine in can else (can[0] if can else "")
 
 
 def model_label(m=None):
@@ -179,9 +189,11 @@ def strict(schema):
     return s
 
 
-def ask(prompt, schema, system=None, images=None, timeout=1200):
+def ask(prompt, schema, system=None, images=None, timeout=1200, audio=None, use_model=None):
     """One request to ChatGPT; returns the structured answer (a dict).
-    images: [(label, path_to_jpg), ...], attached in that order."""
+    images: [(label, path_to_jpg), ...], attached in that order.
+    audio: a sound file for a model that can hear (use_model: hearing_model()). It is put in
+    an otherwise empty folder as "sound.mp3" and the model loads it into its own hearing."""
     exe = find()
     if not exe:
         raise StoryError("ChatGPT isn't set up yet. Open Settings in StoryStudio to set it up.")
@@ -193,8 +205,20 @@ def ask(prompt, schema, system=None, images=None, timeout=1200):
     sf, of = tmp / "schema.json", tmp / "answer.json"
     sf.write_text(json.dumps(strict(schema)), encoding="utf8")
     full = ((system + "\n\n") if system else "") + prompt + (
+        "\n\nThe sound is the file sound.mp3 in this folder. Load it into your own audio input "
+        "and listen to it yourself. Don't measure or transcribe it with code or other programs, "
+        "don't open any other file and don't search the web. Answer only from what you hear, "
+        "the text and the attached pictures." if audio else
         "\n\nAnswer only from what is given here (the text and the attached pictures). Don't "
         "run any commands, open files or search the web.")
+    hear = None
+    if audio:                                   # the only thing in the folder it works in
+        # an ordinary folder: Codex reads files as a locked-down user, which is refused inside
+        # a folder made by mkdtemp (Windows makes those for this user alone)
+        hear = empty = work / ("listen-" + tmp.name)
+        empty.mkdir()
+        shutil.copyfile(audio, empty / "sound.mp3")
+    use_model = use_model or model()
     common = ["--skip-git-repo-check", "--output-schema", str(sf), "-o", str(of), "--json"]
     if images:
         full = ("The pictures attached are, in order: " +
@@ -202,8 +226,8 @@ def ask(prompt, schema, system=None, images=None, timeout=1200):
                 ".\n\n" + full)
         for _, path in images:
             common.append(f"--image={path}")       # one per flag, so nothing after is swallowed
-    if model():
-        common += ["-m", model()]
+    if use_model:
+        common += ["-m", use_model]
     cmd = [exe, "exec", "-s", "read-only", "-C", str(empty), "--color", "never", *common,
            "--ephemeral", "-"]
     try:
@@ -213,6 +237,9 @@ def ask(prompt, schema, system=None, images=None, timeout=1200):
     except subprocess.TimeoutExpired:
         shutil.rmtree(tmp, ignore_errors=True)
         raise StoryError("ChatGPT took too long to answer. Please try again.")
+    finally:
+        if hear:
+            shutil.rmtree(hear, ignore_errors=True)
     errs = []
     for line in (r.stdout or "").splitlines():
         try:
@@ -237,6 +264,11 @@ def ask(prompt, schema, system=None, images=None, timeout=1200):
         if any(k in low for k in ("usage limit", "rate limit", "limit reached", "quota", "429")):
             raise StoryError("You've reached your ChatGPT usage limit for now. It resets after "
                              "a while.")
+        if audio and "model" in low and any(
+                k in low for k in ("not supported", "does not exist", "not found", "invalid",
+                                   "unsupported", "not available", "access")):
+            raise StoryError(f"ChatGPT couldn't use its model that can hear "
+                             f"({model_label(use_model)}). It may not be part of your plan.")
         if model() and "model" in low and any(
                 k in low for k in ("not supported", "does not exist", "not found", "invalid",
                                    "unsupported", "not available", "access")):

@@ -235,7 +235,11 @@ WAITS = (10, 30, 60, 120)        # seconds before each new try in a job
 HERE = threading.local()         # .direct: this thread answers the page itself (not a job)
 
 
-def ask(prompt, schema, system=None, images=None, timeout=1200, patient=True):
+CANT_HEAR = ("Listening to the sound needs ChatGPT with a model that can hear (GPT-6.3 Astra "
+             "or newer). Open Settings (the gear at the top) and set up or sign in to ChatGPT.")
+
+
+def ask(prompt, schema, system=None, images=None, timeout=1200, patient=True, audio=None):
     """One question to the AI (Claude or ChatGPT); returns the structured answer (a dict). When
     the internet drops, it waits and tries again by itself: for a few minutes in a job, once
     after a moment anywhere else. patient=False: no waiting (for answers that can be skipped)."""
@@ -247,7 +251,7 @@ def ask(prompt, schema, system=None, images=None, timeout=1200, patient=True):
     waits = () if not patient or (job and job.get("gave_up")) else WAITS if job else (4,)
     for n in range(len(waits) + 1):
         try:
-            answer = _ask_once(prompt, schema, system, images, timeout)
+            answer = _ask_once(prompt, schema, system, images, timeout, audio)
             if job:
                 job["gave_up"] = False
             return answer
@@ -274,7 +278,14 @@ def _wait(seconds, job=None):
         job["show"]("Trying again…")
 
 
-def _ask_once(prompt, schema, system, images, timeout):
+def _ask_once(prompt, schema, system, images, timeout, audio=None):
+    if audio:                                    # only ChatGPT's hearing model can listen,
+        import ss_gpt as G                       # whichever AI does the rest
+        m = G.hearing_model() if G.find() else ""
+        if not m:
+            raise StoryError(CANT_HEAR)
+        return G.ask(prompt, schema, system=system, images=images, timeout=timeout,
+                     audio=audio, use_model=m)
     p = provider()
     if p is None:
         raise StoryError("This part needs Claude or ChatGPT, and neither is set up on this "

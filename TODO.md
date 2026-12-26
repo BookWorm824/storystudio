@@ -10,6 +10,19 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **Have ChatGPT listen to the mix (1.37.0):** press "Update now". On the sounds page (after
+  the sounds are made, before "Put them in my movie") press **Listen to the mix**. ChatGPT's
+  model that can hear (GPT-6.3 Astra) listens to the whole movie, about 6 minutes for a
+  20-minute story, then lists the sounds it couldn't hear, the ones that are too loud, and
+  how the music and background sit. Untick anything you don't want, press **Make the ticked
+  changes**, then **Put them in my movie**. Tell Claude whether the levels come out better.
+  It is good at loudness, not at exact timing: it does not line sounds up to the frame.
+- **Old School House, "no sound effects" and "my music track is gone":** when Astra listened
+  to that mix it could hear the music all the way through, but 57 of the 136 effects were
+  faint or couldn't be heard under the narration and music, which fits what you heard. The
+  music is still in both copies, on the same track, as seven pieces named "The Mystery of
+  the Old Schoolhouse (StoryStudio part 1 to 7)". If the music track looks empty or silent
+  in Premiere, tell Claude what you see there.
 - **Karaoke, Come All Ye Faithful (1.36.0):** press "Update now", open the video again and press
   **Make karaoke** with the same lyrics (the second time on the same song is quick). In Claude's
   test every chorus line now shows where it is sung. After the last chorus, quieter voices sing
@@ -71,6 +84,14 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Done
 
+- 2026-12-25 (1.37.0): "the sound is not working well for keeping level good..can you add in
+  astra to be able to aid in watching the video and getting the sound effets lined up and the
+  volume on narration, sound effects, and music levels right". New on the sounds page: **Have
+  ChatGPT listen to the mix**. GPT-6.3 Astra hears the whole mix beside stills of the shots and
+  suggests which sounds to turn up or down (and the music and backgrounds); nothing changes
+  until you press the button. Tried on the Old School House mix. Lining sounds up by ear did
+  not work in testing (it missed sounds placed 2 seconds late), so it only offers, unticked,
+  to move a character sound that lands on a spoken line.
 - 2026-12-25: the StoryStudio folder was 58 GB ("is there anything that can be deleted"). You
   said "Delete all 27 GB": Claude deleted the unused sound AI for this PC (12.9 GB; Fal makes
   your sounds, and it downloads again by itself if ever used) and StoryStudio's working files

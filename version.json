@@ -1,5 +1,5 @@
 {
-  "version": "1.36.0",
+  "version": "1.37.0",
   "files": [
     "StoryStudio.pyw",
     "storysound.py",
@@ -38,7 +38,8 @@
     "ss_lyricfilm.py",
     "ss_kedit.py",
     "ss_makers.py",
-    "ss_youtube.py"
+    "ss_youtube.py",
+    "ss_listen.py"
   ],
-  "notes": "Karaoke: when one line was stretched across two sung lines (the words lit up far too slowly and a line went missing), StoryStudio now uses its second listening to put every line where it is sung, also in songs with a choir and a quiet ending. The Fix the lyrics page has a new button, “More lines are sung here…”: click a line, list everything that is sung in that stretch, and it lines them all up. A line that takes much longer than the same words do elsewhere is marked as a spot to check."
+  "notes": "New on the sounds page: “Have ChatGPT listen to the mix”. ChatGPT's new model that can hear (GPT-6.3 Astra) listens to your whole movie and lists the sounds it couldn't hear, the ones that are too loud, and whether the music and background sit right under the narration. You tick what you want and press one button. It needs ChatGPT signed in."
 }

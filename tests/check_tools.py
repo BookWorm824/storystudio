@@ -72,7 +72,7 @@ def fake(schema, key=""):
     return f"test {key or 'words'}"
 
 
-C.ask = lambda prompt, schema, system=None, images=None, timeout=0, patient=True: fake(schema)
+C.ask = lambda prompt, schema, system=None, images=None, timeout=0, patient=True, audio=None: fake(schema)
 C.provider = lambda: "claude"
 C.ai_name = lambda: "Claude"
 STAND_IN = next(iter(sorted((SRC.parent / "StoryStudio" / "sounds").rglob("*.wav"))), None)

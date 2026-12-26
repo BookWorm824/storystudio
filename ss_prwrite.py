@@ -1663,9 +1663,10 @@ def write_markers(project_path, seq_uid, markers, out_path):
 
 
 def write_project(project_path, seq_uid, tracks, out_path, sound_dir, repoint=None,
-                  reset=None, detach=None, link=False):
+                  reset=None, detach=None, link=False, nudge=None):
     """tracks: [(track_name, [ {file, start, duration, name}, ...]), ...].
     repoint: {original audio file: cleaned copy} for the storyteller's own narration/music.
+    nudge: {track item id: dB} added to those clips' Audio Gain (the music, after listening).
     Saves a copy of the project with these tracks added to the sequence. Returns out_path."""
     w = Writer(project_path)
     seq = w.sequence(seq_uid)
@@ -1678,6 +1679,9 @@ def write_project(project_path, seq_uid, tracks, out_path, sound_dir, repoint=No
     if reset:
         n = w.reset_items(reset)
         log("removed effects / set volume on", n, "clips")
+    if nudge:
+        n = w.nudge_gain(nudge)
+        log("changed the Audio Gain of", n, "clips after listening")
     tmpl, ext = w.template_item(".wav")
     if tmpl is None:                         # a picture-only timeline: StoryStudio's own clip
         tmpl, ext = w.spare_template(), ".wav"

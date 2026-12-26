@@ -383,7 +383,18 @@ def review_view():
             "can_voice": bool(st.get("cartoon") or st.get("movie_type") == "cartoon"),
             "fal_out": bool(st.get("fal_out")),
             "voices": sum(1 for c in st.get("cues", []) if c["kind"] == "voice"),
+            "listen": listen_view(st),
             "cues": [cue_view(c) for c in st.get("cues", [])]}
+
+
+def listen_view(st):
+    """The "listen to the mix" card on the review page (never stops the page from showing)."""
+    try:
+        import ss_listen as L
+        return L.view(st)
+    except Exception:
+        log_error("listen view")
+        return None
 
 
 def outputs_view():
@@ -603,6 +614,11 @@ def api(name, a):
         import ss_gpt as G
         v = ai_view()
         v["chatgpt"] = G.status()
+        try:                                     # a sign-in may change who can listen
+            import ss_listen
+            ss_listen.forget()
+        except Exception:
+            pass
         import ss_claude as C
         v["claude_state"] = C.status()
         v["chatgpt_models"] = G.models()         # asked from the ChatGPT program: always current
@@ -1388,16 +1404,7 @@ def api(name, a):
         elif name == "nudge" and c.get("file"):
             c["place_at"] = round(max(0.0, c["place_at"] + float(a["by"])), 3)
         elif name == "louder" and c.get("file"):
-            import numpy as np
-            import ss_sounds as SS
-            db = float(a["db"])
-            x = SS.load48(c["file"]) * (10 ** (db / 20))
-            peak = float(np.abs(x).max()) if len(x) else 0
-            if peak > 0.97:
-                x *= 0.97 / peak
-            SS.write_wav(x, c["file"])
-            c["gain_extra"] = c.get("gain_extra", 0) + db
-            c["v"] = c.get("v", 0) + 1                 # makes the window reload the sound
+            E.cue_gain(c, float(a["db"]))
         elif name == "watch":
             return {"video": media_url(E.preview_moment(st, c)) + f"&v={time.time():.0f}"}
         elif name in ("remake", "change"):
@@ -1414,6 +1421,16 @@ def api(name, a):
                                    "review", [sec])}
         E.save(st)
         return {"cue": cue_view(c)}
+    if name == "start_listen":                   # ChatGPT's hearing model listens to the mix
+        import ss_listen as L
+        st, s = S.st, choices()
+        return {"job": run_job("Listening to your movie's sound",
+                               lambda p, c, ph: L.listen(st, s, p, c), "review",
+                               [L.minutes(st) * 60])}
+    if name == "listen_apply":
+        import ss_listen as L
+        n = L.apply(S.st, set(a.get("ids") or []))
+        return {"review": review_view(), "changed": n}
     if name == "free_sounds":
         st, s = S.st, choices()
         n = sum(1 for c in st["cues"] if c.get("keep", True) and not c.get("file"))
