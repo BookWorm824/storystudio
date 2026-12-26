@@ -123,13 +123,14 @@ select{background:var(--card2);border:1px solid var(--line);border-radius:9px;pa
 .filters .chip{cursor:pointer}
 .filters .chip.on{color:#1b1206;background:var(--grad);border-color:transparent;font-weight:600}
 .list{display:flex;flex-direction:column;gap:8px}
-.item{display:grid;grid-template-columns:52px 70px 1fr auto auto;gap:14px;align-items:center;padding:12px 14px;border-radius:14px;
+.item{display:grid;grid-template-columns:52px 70px minmax(0,1fr);grid-auto-flow:column;grid-auto-columns:auto;gap:14px;align-items:center;padding:12px 14px;border-radius:14px;
   background:var(--card);border:1px solid var(--line);transition:.15s}
 .item:hover{border-color:#353d4d}
 .item.off{opacity:.5}
 .item .tm{font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px}
 .item .w b{display:block;font-weight:500}
 .item .w small{color:var(--faint);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:560px}
+.item .w small.astra-why{white-space:normal;color:var(--soft)}
 .pill{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--card2);border:1px solid var(--line);color:var(--soft);white-space:nowrap}
 .pill.new{color:var(--accent);border-color:rgba(255,179,71,.35)}
 .pill.warn{color:var(--warn);border-color:rgba(255,204,102,.35)}
@@ -759,6 +760,7 @@ async function setupSounds(keepScroll) {
       ${H.has_fal_key ? `<div class="opt"><div><label class="t">Who makes the sounds</label><div class="hint">${opts.sound_source === "pc" ? "The sound AI on this PC. Free, but the sounds are rougher." : "Fal watches each whole shot and makes its sounds while watching, so every sound lands in step with the picture. Uses the credit on your Fal account."}</div></div>${seg("sound_source",[["auto","Fal"],["pc","This PC (free)"]])}</div>` : `<div class="opt"><div><label class="t">Better sounds with Fal</label><div class="hint">Add your Fal key and the sounds are made by Fal instead of this PC: clearer, and in step with the picture.</div></div><div class="swrow"><span class="chip">No key yet</span><button class="btn ghost" onclick="openSettings()">Settings…</button></div></div>`}
       ${H.has_fal_key && opts.sound_source !== "pc" ? `<div class="opt"><div><label class="t">Spending limit</label><div class="hint">The most this story may cost on Fal. The most important shots (doors, footsteps, things picked up or dropped) get their sounds first; the rest keep their backgrounds. Leave empty for no limit.</div></div><div class="swrow"><span class="sub" style="margin:0">$</span><input type="number" min="0" step="0.5" style="width:90px;margin:0" placeholder="No limit" value="${opts.fal_limit ? opts.fal_limit : ""}" onchange="setOpt('fal_limit', Math.max(0, parseFloat(this.value) || 0))"></div></div>` : ""}
       ${H.has_fal_key && opts.sound_source !== "pc" ? `<div class="opt"><div><label class="t">Versions</label><div class="hint">Best makes 2 versions of each shot's sound and keeps the one that fits. Quick makes 1 and costs half.</div></div>${seg("best_of",[[3,"Best"],[1,"Quick"]])}</div>` : `<div class="opt"><div><label class="t">Quality</label><div class="hint">Best makes 3 versions of each sound and keeps the one that fits.</div></div>${seg("best_of",[[3,"Best"],[1,"Quick"]])}</div>`}
+      <div class="opt"><div><label class="t">Go straight to my movie</label><div class="hint">Astra (ChatGPT's model that can see and hear) checks every sound beside its picture, has the wrong ones made again or leaves them out, and sets the levels. <b>On</b>: your Premiere copy is then made right away, and you can still go back and change any sound. <b>Off</b>, or when Astra can't check them: it stops at the list of sounds first.</div></div><div class="swrow">${sw("straight")}<span class="sub" style="margin:0">${opts.straight ? "On" : "Off"}</span></div></div>
       ${NS ? "" : `<div class="opt"><div><label class="t">Background music</label><div class="hint">For parts with no music. Gives you Suno wording plus a rough version.</div></div><div class="swrow">${sw("add_music")}<span class="sub" style="margin:0">${opts.add_music?"On":"Off: you make music in Suno"}</span></div></div>`}
       ${H.has_fal_key && opts.sound_source !== "pc" ? "" : `<div class="opt"><div><label class="t">Make sounds on this PC</label><div class="hint">Free. Watches each moment so sounds line up.</div></div><div class="swrow">${sw("use_local")}</div></div>
       <div class="opt"><div><label class="t">Long natural backgrounds</label><div class="hint">Stable Audio Open: needs a free Hugging Face key (in Settings).</div></div><div class="swrow"><span class="chip ${H.has_hf_key?"good":""}">${H.has_hf_key?"Key added: on":"No key yet"}</span><button class="btn ghost" onclick="openSettings()">Settings…</button></div></div>`}
@@ -770,7 +772,7 @@ async function setupSounds(keepScroll) {
   if (!keepScroll) $("#setup").scrollIntoView({behavior:"smooth"});
   if (H.gpu === undefined) { try { H.gpu = (await api("gpu")).gpu; } catch(e) { H.gpu = 0; } }
   const e = await api("estimate", Object.assign({gpu:H.gpu}, opts, NS ? {only_shots: nsOnly()} : {}));
-  $("#est").innerHTML = `About <b>&nbsp;${e.text.replace("about ","")}&nbsp;</b> ${NS ? `for ${e.shots || nsOnly().length} new shot${(e.shots || nsOnly().length) === 1 ? "" : "s"}.` : e.shots ? `for about ${e.shots} shots with sound, plus backgrounds.` : `for about ${e.sounds} sounds.`}${e.cost != null ? (e.limit && e.full_cost > e.limit ? ` Your limit keeps it to at most <b>&nbsp;$${e.limit.toFixed(2)}</b>: about ${Math.round(e.share * 100)}% of the shots get sounds (without a limit: about $${e.full_cost < 1 ? e.full_cost.toFixed(2) : Math.round(e.full_cost)}).` : ` Fal will charge your account about <b>&nbsp;$${e.cost < 1 ? e.cost.toFixed(2) : Math.round(e.cost)}</b>.`) : ""}${e.busy_gpu ? ' <span class="chip warn">Graphics card busy: closing Premiere makes it faster</span>' : ""}`;
+  $("#est").innerHTML = `About <b>&nbsp;${e.text.replace("about ","")}&nbsp;</b> ${NS ? `for ${e.shots || nsOnly().length} new shot${(e.shots || nsOnly().length) === 1 ? "" : "s"}.` : e.shots ? `for about ${e.shots} shots with sound, plus backgrounds.` : `for about ${e.sounds} sounds.`}${e.cost != null ? (e.limit && e.full_cost > e.limit ? ` Your limit keeps it to at most <b>&nbsp;$${e.limit.toFixed(2)}</b>: about ${Math.round(e.share * 100)}% of the shots get sounds (without a limit: about $${e.full_cost < 1 ? e.full_cost.toFixed(2) : Math.round(e.full_cost)}).` : ` Fal will charge your account about <b>&nbsp;$${e.cost < 1 ? e.cost.toFixed(2) : Math.round(e.cost)}</b>${e.limit ? `, and at most $${e.limit.toFixed(2)} with the ones Astra has made again` : `, and up to $${Math.max(1, e.cost * 0.6).toFixed(0)} more for sounds Astra has made again`}.`) : ""}${e.busy_gpu ? ' <span class="chip warn">Graphics card busy: closing Premiere makes it faster</span>' : ""}`;
 }
 function arrow() { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'; }
 async function startSounds() { const j = await api("start_sounds", Object.assign({}, opts, NS ? {only_shots: nsOnly()} : {only_shots: null})); watchJob(j.job); }
@@ -782,9 +784,9 @@ function setupFix(keep) {
   $("#setup").innerHTML = `
     <div class="card panel">
       <h2>Fix the audio</h2>
-      <p class="sub" style="margin-bottom:10px">StoryStudio evens out the <b>volume</b> of your clips: the narration all at the same level, the music and your own sound effects under it. Then <b>ChatGPT listens to the whole mix</b> (every time, using some of your ChatGPT plan) and turns up the sounds it can't hear and turns down the ones that are too loud. Clips are turned up or down with Premiere's <b>Audio Gain</b>; made sounds that end in a pop or rumble get a tidied copy. Your effects and your files stay exactly as they are. Afterwards it lists everything it changed, with the time. <b>Save in Premiere first</b> (Ctrl+S): StoryStudio reads your project as you last saved it.</p>
+      <p class="sub" style="margin-bottom:10px">StoryStudio evens out the <b>volume</b> of your clips: the narration all at the same level, the music and your own sound effects under it. Then <b>Astra</b> (ChatGPT's model that can see and hear; it uses some of your ChatGPT plan) hears each of StoryStudio's sounds beside its picture and <b>takes out the ones that don't fit</b>, then listens to the whole mix and sets the levels. Clips are turned up or down with Premiere's <b>Audio Gain</b>; made sounds that end in a pop or rumble get a tidied copy. Your effects and your files stay exactly as they are. Afterwards it lists everything it changed, with the time. <b>Save in Premiere first</b> (Ctrl+S): StoryStudio reads your project as you last saved it.</p>
       <div class="opt"><div><label class="t">Also clean up voices and dip the music</label><div class="hint">Takes out hum and background noise from voices and makes the music even, dipping while someone talks. This makes new copies of your audio files for the copy to use, and takes off the Premiere effects on those clips.</div></div><div class="swrow">${sw("fix_clean")}<span class="sub" style="margin:0">${opts.fix_clean ? "On" : "Off"}</span></div></div>
-      <div class="opt"><div><label class="t">Also check StoryStudio's sound effects</label><div class="hint">Listens to the sounds StoryStudio made before and makes new ones for any that came out clipped, silent or wrong${H.has_fal_key ? ", with Fal (uses credit)" : ""}. Each new one is a new file, so your other projects keep the old one.</div></div><div class="swrow">${sw("fix_recheck")}<span class="sub" style="margin:0">${opts.fix_recheck ? "On" : "Off"}</span></div></div>
+      <div class="opt"><div><label class="t">Make the wrong sounds again</label><div class="hint">Instead of only taking out the sounds that don't fit, new ones are made${H.has_fal_key ? " with Fal (uses credit)" : ""}, and Astra checks those too. Each new one is a new file, so your other projects keep the old one.</div></div><div class="swrow">${sw("fix_recheck")}<span class="sub" style="margin:0">${opts.fix_recheck ? "On" : "Off"}</span></div></div>
       <div class="footerbar"><span class="sub" style="margin:0">You'll get a copy ending in “(audio fixed)”. Your project isn't changed.</span>
       <button class="btn primary big" onclick="startFix()">Fix the audio ${arrow()}</button></div>
     </div>`;
@@ -1731,7 +1733,7 @@ function watchJob(first) {
     draw(j);
     if (j.done) {
       clearInterval(polling); polling = null;
-      if (j.failed) { if (j.error === "Stopped.") toast(j.error, true); else setTimeout(() => showProblem(j.error), 50); if (CHAIN) { CHAIN = null; chainBar("<span>The plan stopped because a step didn't finish. Everything done before it is saved.</span>"); } if (j.then === "audit" && A && j.title === "Looking at what you said") { renderAudit(); return; } if (j.then === "fb_prompts" && F) { fbKeep(); return; } if (j.then === "change_sound" && P) { renderHome(); setupChange(); return; } if (j.then === "youtube") { ytBack(); return; } if (j.then === "script" && SBR && j.title.startsWith("Finding")) { renderScript(); return; } if (j.then === "review" && R && j.title.startsWith("Listening")) { renderReview(); return; } goHome(); return; }
+      if (j.failed) { if (j.error === "Stopped.") toast(j.error, true); else setTimeout(() => showProblem(j.error), 50); if (CHAIN) { CHAIN = null; chainBar("<span>The plan stopped because a step didn't finish. Everything done before it is saved.</span>"); } if (j.then === "audit" && A && j.title === "Looking at what you said") { renderAudit(); return; } if (j.then === "fb_prompts" && F) { fbKeep(); return; } if (j.then === "change_sound" && P) { renderHome(); setupChange(); return; } if (j.then === "youtube") { ytBack(); return; } if (j.then === "script" && SBR && j.title.startsWith("Finding")) { renderScript(); return; } if (j.then === "review" && /^(Listening|Astra is|Finding sounds|Making)/.test(j.title)) { try { const r = (await api("review")).review; if (r && r.cues.some(c => c.made)) { R = r; filter = ""; renderReview(); return; } } catch (e) {} } goHome(); return; }
       if (j.then === "fb_prompts") { F = (await api("feedback")).feedback; fbFilter = "redo"; fbKeep(); toast("The new prompts are under each note"); return; }
       if (j.then === "review") { R = (await api("review")).review; filter = ""; renderReview(); }
       else if (j.then === "done") renderDone();
@@ -1756,9 +1758,10 @@ function renderReview() {
   const missing = R.cues.length - made;
   $("#view").innerHTML = `
     <div class="rhead"><div><h1>Sounds for “${esc(R.title)}”</h1><div class="sub" style="margin:0">${on} switched on · ${made} of ${R.cues.length} made</div></div>
-      <div class="row" style="flex-direction:column;align-items:stretch;white-space:nowrap">${missing ? `<button class="btn" onclick="makeMissing()">Make the ${missing} missing</button>` : ""}${R.listen && R.listen.show && on ? `<button class="btn big" onclick="startListen()">${R.listen.heard ? "Listen again" : "Listen to the mix"}</button>` : ""}<button class="btn primary big" onclick="finish()">Put them in my movie ${arrow()}</button></div></div>
+      <div class="row" style="flex-direction:column;align-items:stretch;white-space:nowrap">${missing ? `<button class="btn" onclick="makeMissing()">Make the ${missing} missing</button>` : ""}<button class="btn primary big" onclick="finish()">Put them in my movie ${arrow()}</button></div></div>
     ${missing ? `<div class="banner" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;${R.fal_out ? "border-color:var(--warn,#f2b84b)" : ""}"><div style="flex:1;min-width:260px"><b style="color:var(--text)">${R.fal_out ? "Your Fal account ran out of credit." : `${missing} sound${missing === 1 ? " isn't" : "s aren't"} made yet.`}</b> ${R.fal_out ? `${missing} sound${missing === 1 ? " wasn't" : "s weren't"} made. ` : ""}You can make ${missing === 1 ? "it" : "them"} now for free, from real recorded sounds in Adobe's free sound library (no account, no credit). They go on the same moments, but they don't watch the picture the way Fal does, so give them a listen.${R.fal_out ? " Or add credit at fal.ai (Dashboard, then Billing) and press “Make the missing”." : ""}</div><button class="btn primary" onclick="freeSounds(this)">Use free sound effects</button></div>` : ""}
     ${(R.notice || R.notes) ? `<div class="banner">${esc(R.notice && !R.fal_out ? R.notice + " " : "")}${esc(R.notes)}</div>` : ""}
+    ${astraCard(R.astra, on)}
     ${listenCard()}
     ${R.can_voice ? `<div class="banner" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><b style="color:var(--text)">The characters' own sounds (never words).</b> ${R.voices ? `This cartoon has ${R.voices} of them (the “Character sound” ones below).` : `Little wordless noises (a gasp, excited chittering, straining grunts, a sigh) that let the viewer hear what a character feels, thinks and means to do. Nobody speaks.`} They are made with Fal from a description, usually for less than a dollar. Nothing else is made again.</div><button class="btn" onclick="addVoices(this)">${R.voices ? "Do the characters' sounds again" : "Add the characters' sounds"}</button></div>` : ""}
     <div class="filters">
@@ -1773,12 +1776,32 @@ function renderReview() {
 // ChatGPT's hearing model listens to the mix and suggests level changes; nothing changes until "Make the ticked changes"
 let LOFF = {}, LFOR = "";                       // change id -> ticked or not, where the user changed it (for one listening)
 function listenOn(c) { return c.id in LOFF ? LOFF[c.id] : c.on; }
+// what Astra (ChatGPT's hearing model) did with the sounds
+function astraText(A) {
+  const s = n => n === 1 ? "" : "s", bits = [];
+  if (A.checked) {
+    bits.push(`Heard ${A.checked} sound${s(A.checked)} beside ${A.checked === 1 ? "its" : "their"} pictures.`);
+    if (A.remade) bits.push(`${A.remade} didn't fit and ${A.remade === 1 ? "was" : "were"} made again.`);
+    if (A.removed) bits.push(`${A.removed} still didn't fit and ${A.removed === 1 ? "is" : "are"} switched off.`);
+    if (!A.remade && !A.removed) bits.push("They all fit.");
+  }
+  if (A.levels != null) bits.push(A.levels ? `Then it listened to the whole movie and set ${A.levels} level${s(A.levels)}.` : "Then it listened to the whole movie: the levels were right.");
+  if (A.checked && A.missed && !A.left) bits.push(`${A.missed} couldn't be heard.`);
+  if (A.why) bits.push(`<b style="color:var(--text)">${esc(A.why)}</b>`);
+  return bits.join(" ");
+}
+function astraCard(A, on) {
+  if (!A || !on) return "";
+  const ask = A.left && A.can;
+  return `<div class="banner" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><b style="color:var(--text)">${A.checked ? "Astra checked your sounds." : "Have Astra check your sounds."}</b> ${astraText(A)} ${ask ? `${A.checked ? `${A.left} sound${A.left === 1 ? " hasn't" : "s haven't"} been heard yet. ` : "It hears each sound beside its picture. "}A sound that doesn't fit is made again${H.has_fal_key ? " with Fal (a little credit)" : ""} or switched off; then it sets the levels. Uses some of your ChatGPT plan.` : ""}</div>${ask ? `<button class="btn primary" onclick="startAstra()">${A.checked ? "Check the rest" : "Have Astra check them"}</button>` : ""}</div>`;
+}
+async function startAstra() { let j; try { j = await api("start_astra"); } catch (e) { return; } watchJob(j.job); }
 function listenCard() {
   const L = R.listen; if (!L || !L.show) return "";
   if (LFOR !== L.round) { LOFF = {}; LFOR = L.round; }      // another movie or another listening: its own ticks
   const made = R.cues.filter(c => c.made && c.keep).length;
   if (!L.heard) {
-    if (!made) return "";
+    if (!made || (R.astra && R.astra.left)) return "";      // the card above does both
     return `<div class="banner" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><b style="color:var(--text)">Have ChatGPT listen to the mix.</b> ${L.model ? esc(L.model) : "ChatGPT's newest model"} can hear. It listens to your whole movie beside the pictures, then lists the sounds it couldn't hear, the ones that are too loud, and whether the music and the background sit right${L.spoken ? " under the voices" : ""}. About ${L.minutes} minute${L.minutes === 1 ? "" : "s"}; it uses some of your ChatGPT plan and no Fal credit. Nothing changes until you say so.${L.why ? ` <b style="color:var(--text)">${esc(L.why)}</b>` : ""}</div><button class="btn primary" onclick="startListen()">Listen to the mix</button></div>`;
   }
   const todo = L.changes.filter(c => !c.done), done = L.changes.length - todo.length, ticked = todo.filter(listenOn).length;
@@ -1802,7 +1825,7 @@ function itemHtml(c) {
   return `<div class="item ${c.keep?"":"off"}" id="it_${c.id}">
     <button class="switch ${c.keep?"on":""}" onclick="toggle('${c.id}')" aria-label="use this sound"></button>
     <span class="tm">${c.time}</span>
-    <div class="w"><b>${esc(c.what)}</b><small title="${esc(c.prompt)}">${c.note ? esc(c.note) : esc(c.prompt)}</small></div>
+    <div class="w"><b>${esc(c.what)}</b><small class="${c.note ? "astra-why" : ""}" title="${esc(c.prompt)}">${c.note ? esc(c.note) : esc(c.prompt)}</small></div>
     ${c.unsure ? '<span class="pill warn" title="StoryStudio is not sure this one sounds like what it should. Play it to check.">Worth a listen</span>' : ""}
     <span class="pill ${c.added?"new":""}">${esc(c.kind)}${c.added?" · story":""}</span>
     <div class="acts">${c.made ? `<button class="play" title="Play" onclick="play('${c.id}', this)">${ICON.play}</button>` : `<span class="pill">Not made</span>`}
@@ -2270,11 +2293,12 @@ async function renderDone() {
           <button class="btn" onclick="runAgain()">↻ Run it again</button>
           ${karaoke ? `<button class="btn ghost" onclick="runAgain(true)">Change the lyrics…</button>` : ""}
           <span class="sub" style="margin:0">${o.video_source ? "Uses the same video and lyrics" : `Uses your project as it is now${karaoke ? ", with the same lyrics" : ""}`}.</span></div>` : ""}
+        ${!audioMode && !karaoke && o.astra && (o.astra.checked || o.astra.why) ? `<div class="banner" style="margin-top:14px"><b style="color:var(--text)">${o.astra.checked ? "Astra checked your sounds." : "Astra couldn't check your sounds."}</b> ${astraText(o.astra)}</div>` : ""}
         ${o.levels && o.levels.length ? `<ul class="notes">${o.levels.slice(0,6).map(l => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
         <div class="footerbar">${audioMode || karaoke ? "<span></span>" : `<button class="btn ghost" onclick="api('review').then(j=>{R=j.review;renderReview()})">Back to the sounds</button>`}<button class="btn ghost" onclick="goHome()">Home</button></div>
       </div>
     </div>
-    ${o.project && !o.video_out && !CHAIN ? nextCard(o.project, o.seq_uid, audioMode ? ["story", "notes", "feedback", "karaoke"] : karaoke ? ["feedback", "story"] : ["fix", "story", "prompts", "notes", "feedback"], `These open the copy that was just made (${esc(o.project.split(/[\\/]/).pop().replace(/\.prproj$/i, ""))}).`) : ""}`;
+    ${o.project && !o.video_out && !CHAIN ? nextCard(o.project, o.seq_uid, audioMode ? ["story", "notes", "feedback", "karaoke"] : karaoke ? ["feedback", "story"] : o.astra && o.astra.levels != null ? ["story", "prompts", "notes", "feedback"] : ["fix", "story", "prompts", "notes", "feedback"], `These open the copy that was just made (${esc(o.project.split(/[\\/]/).pop().replace(/\.prproj$/i, ""))}).`) : ""}`;
 }
 
 // ---------------------------------------------------------------- settings

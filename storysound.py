@@ -1198,11 +1198,25 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
         return st
     src = "fal" if use_fal else "pc"
     spent = [0.0]
+    halt = []                                # Stop was pressed, or Fal refused to go on: what
+    #                                          was made (and paid for) is still finished and
+    #                                          saved, and then the run ends with this message
 
     def run_ai(jobs, prog=None):
         if use_fal:
             import ss_fal
-            errs, used = ss_fal.run_jobs(jobs, fal_key, prog, cancel)
+            try:
+                errs, used = ss_fal.run_jobs(jobs, fal_key, prog, cancel)
+            except StoryError as ex:
+                made = [(j, f) for j in jobs for f in j["cands"] if Path(f).exists()]
+                if not made:
+                    raise
+                halt.append(ex)
+                spent[0] += sum(j["duration"] * ss_fal.PRICE[
+                    ss_fal.SFX_SHOT if j.get("shot") else ss_fal.SFX_VIDEO if j.get("video")
+                    else ss_fal.SFX_TEXT] for j, _ in made)
+                return {i: "not made yet" for i, j in enumerate(jobs)
+                        if not Path(j["cands"][0]).exists()}
             spent[0] += used["cost"]
             if used.get("credit_out"):
                 st["fal_out"] = True
@@ -1221,6 +1235,7 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
     hf_key = (settings.get("hf_key") or "").strip() if use_pc and not use_fal else ""
     if ids is None:
         st["fal_cost"] = 0.0
+        st.pop("astra", None)
     if use_fal:
         st.pop("fal_out", None)
     had = {c["id"]: (c.get("file"), c.get("source"), c.get("place_at")) for c in cues
@@ -1229,11 +1244,12 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
     pc_cues, sao_cues = [], []
     for c in cues:
         why_off = c.get("note", "") if not c.get("keep", True) else ""
-        if why_off == NOT_RIGHT:                     # it is about to be made again
+        if why_off == NOT_RIGHT or why_off.startswith(NOT_FIT):                     # it is about to be made again
             why_off = ""
         c["file"], c["source"], c["note"] = "", "", why_off
         c.pop("text_only", None)
         c.pop("match", None)
+        c.pop("astra", None)
         length = c["end"] - c["start"]
         if c["kind"] == "shot":
             if not use_fal:                                # shots are made by Fal only
@@ -1302,33 +1318,50 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
     # run the PC jobs in one go (the model loads once)
     flat = [j for _, js in pc_cues for j in js]
     if flat:
-        errs = run_ai(flat, lambda f, m: _say(progress, 0.23 + 0.55 * f, m))
+        try:
+            errs = run_ai(flat, lambda f, m: _say(progress, 0.23 + 0.37 * f, m))
+        except StoryError:                    # nothing was made: the sounds you had stay
+            for c in cues:
+                if c["id"] in had:
+                    c["file"], c["source"], c["place_at"] = had[c["id"]]
+            save(st)
+            raise
         bad = {flat[i]["out"] for i in errs}
         for c, js in pc_cues:
             ok = [j for j in js if j["out"] not in bad]
             if not ok or (c["kind"] not in BEDS and len(ok) < len(js)):
                 c["source"] = "freesound" if fs_key and not use_fal else "adobe"
                 c["note"] = ("Not made: your Fal account ran out of credit."
-                             if st.get("fal_out") else "Fal couldn't make this one."
+                             if st.get("fal_out") else "Not made yet." if halt
+                             else "Fal couldn't make this one."
                              if use_fal else "The PC sound AI couldn't make this one.")
             else:
                 c["_jobs"] = ok                       # a background can do without a piece
                 c["engine"] = "fal" if use_fal else "mmaudio"
-    # best of several takes: a judge AI keeps the take that best matches the description
+    # Astra (ChatGPT's hearing model) hears every version beside its picture: it picks the
+    # better one, has wrong ones made again, and switches off what still doesn't fit
+    many = ids is None or len(ids) > 1 or bool(settings.get("astra_strict"))
+    seen = astra_check(st, settings, [c for c, _ in pc_cues + sao_cues if c.get("_jobs")], gen,
+                       run_ai if use_fal else None, spent, 2 if many else 1, halt,
+                       lambda f, m: _say(progress, 0.6 + 0.27 * f, m), cancel)
+    # without it: a judge AI on this PC keeps the take that best matches the description
     groups = [{"prompt": c["sound_prompt"], "cands": j["cands"], "out": j["out"],
                "bed": c["kind"] in BEDS}
-              for c, js in pc_cues + sao_cues if c.get("_jobs") for j in c["_jobs"]
-              if len(j.get("cands") or []) > 1]
+              for c, js in pc_cues + sao_cues if c.get("_jobs") and c["id"] not in seen
+              for j in c["_jobs"] if len(j.get("cands") or []) > 1]
     static, best = {}, {}
-    if groups:
-        static = S.run_pick(groups, lambda f, m: _say(progress, 0.78 + 0.07 * f, m), cancel,
-                            scores=best)
+    if groups and not halt:
+        try:
+            static = S.run_pick(groups, lambda f, m: _say(progress, 0.78 + 0.07 * f, m), cancel,
+                                scores=best)
+        except StoryError as ex:
+            halt.append(ex)
     # How well each effect matches its description (the judge's score). Effects are never
     # made again from the words alone: without the picture they lose their sync. One that
     # sounds nothing like it is switched off instead, and the list marks the unsure ones.
     # A shot's sound holds many sounds at once, so its score is only kept for the list.
     for c, js in pc_cues:
-        if c["kind"] in BEDS or not c.get("_jobs"):
+        if c["kind"] in BEDS or not c.get("_jobs") or c["id"] in seen:
             continue
         got = [best.get(j["out"]) for j in c["_jobs"]]
         if got and all(g is not None for g in got):
@@ -1351,15 +1384,24 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
         again = [(c, _bed_jobs(c, gen, c["end"] - c["start"], takes, first=20, fal=use_fal))
                  for c in retry]
         flat2 = [j for _, js in again for j in js]
-        errs2 = run_ai(flat2)
+        try:
+            errs2 = run_ai(flat2)
+        except StoryError as ex:
+            halt.append(ex)
+            errs2 = range(len(flat2))
         bad2 = {flat2[i]["out"] for i in errs2}
         groups2 = [{"prompt": c["sound_prompt"], "cands": j["cands"], "out": j["out"],
                     "bed": True} for c, js in again for j in js
                    if j["out"] not in bad2 and len(j["cands"]) > 1]
-        static2 = S.run_pick(groups2, None, cancel) if groups2 else {}
+        static2 = {}
+        if groups2 and not halt:
+            try:
+                static2 = S.run_pick(groups2, None, cancel)
+            except StoryError as ex:
+                halt.append(ex)
         for c, js in again:
             for j in js:
-                if j["out"] not in bad2 and len(j["cands"]) == 1 and \
+                if j["out"] not in bad2 and (len(j["cands"]) == 1 or halt) and \
                         not Path(j["out"]).exists() and Path(j["cands"][0]).exists():
                     shutil.copyfile(j["cands"][0], j["out"])
             good = [j for j in js if j["out"] not in bad2 and Path(j["out"]).exists()
@@ -1372,11 +1414,12 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
                                                "out. Try the Adobe wording if you want it.")
     for c, js in pc_cues + sao_cues:                     # single-take jobs
         for j in c.get("_jobs") or []:
-            if len(j.get("cands") or []) == 1 and not Path(j["out"]).exists() and                     Path(j["cands"][0]).exists():
+            if (len(j.get("cands") or []) == 1 or (halt and j.get("cands"))) and \
+                    not Path(j["out"]).exists() and Path(j["cands"][0]).exists():
                 shutil.copyfile(j["cands"][0], j["out"])
     # Freesound
     used = set()
-    fs_cues = [c for c in cues if c["source"] == "freesound"]
+    fs_cues = [c for c in cues if c["source"] == "freesound"] if not halt else []
     for i, c in enumerate(fs_cues):
         _say(progress, 0.8 + 0.1 * i / max(1, len(fs_cues)),
              f"Finding real recordings on Freesound: {i + 1} of {len(fs_cues)}")
@@ -1421,8 +1464,279 @@ def make_sounds(st, settings, progress=None, cancel=None, ids=None):
             "You can make them now for free (press “Use free sound effects”), or add credit "
             "at fal.ai (Dashboard, then Billing) and press “Make the missing”.")
     save(st)
+    if halt:
+        log("sounds stopped early, what was made is kept:", halt[0])
+        raise halt[0]
     _say(progress, 1.0, "All sounds are ready to review.")
     return st
+
+
+NOT_FIT = "Astra heard this one and it doesn't fit, so it is switched off"
+
+
+def _described(c):
+    """What a sound should be, in words, for the judge."""
+    what = "; ".join(c.get("includes") or []) or c["what"]
+    return what + (" (a character's wordless sound: never words)" if c["kind"] == "voice" else "")
+
+
+def _limit(settings):
+    """The most a story may cost on Fal ($), or 0 for no limit."""
+    try:
+        return max(0.0, float(settings.get("fal_limit") or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _make_cost(c):
+    """About what making one sound again costs on Fal, two versions ($)."""
+    import ss_fal
+    return (c["end"] - c["start"]) * 2 * ss_fal.PRICE[
+        ss_fal.SFX_SHOT if c["kind"] == "shot" else ss_fal.SFX_TEXT]
+
+
+def astra_check(st, settings, cues, gen, run_ai, spent, asked, halt, progress=None,
+                cancel=None):
+    """Astra hears every version of these sounds beside the picture. The better version is
+    kept; a wrong sound is made again (run_ai: Fal, within the spending limit) from Astra's
+    own description, and heard again; one that is still wrong is switched off. Fills
+    c["astra"] and st["astra"]; returns the ids it judged. asked: how many sounds this run was
+    for (one sound the user asked for by hand is never switched off)."""
+    import ss_judge as J
+    import ss_listen as L
+    cues = [c for c in cues if len(c["_jobs"]) == 1 and c["kind"] != "music"]
+    if not cues or halt or settings.get("astra") is False:
+        return set()                         # (halt: Stop was pressed; Fal refused to go on)
+    ok = L.ready(fresh=True)
+    if not ok["ok"]:
+        if asked > 1:
+            st["astra"] = {"why": ok["why"]}
+        return set()
+
+    def item(c, takes):
+        return {"id": c["id"], "what": _described(c), "start": c["start"], "end": c["end"],
+                "bed": c["kind"] in BEDS, "takes": takes}
+    takes = {c["id"]: [f for f in c["_jobs"][0].get("cands") or [] if Path(f).exists()]
+             for c in cues}
+    cues = [c for c in cues if takes[c["id"]]]
+    try:
+        first, why = J.judge([item(c, takes[c["id"]]) for c in cues], st["picture"],
+                             gen / "judge",
+                             lambda f, m: progress(0.6 * f, m) if progress else None, cancel)
+    except StoryError as ex:
+        halt.append(ex)
+        return set()
+    by_id = {c["id"]: c for c in cues}
+    for i, v in first.items():
+        c = by_id[i]
+        shutil.copyfile(takes[i][v["best"]], c["_jobs"][0]["out"])
+        c["astra"] = {k: v[k] for k in ("fits", "hear", "fault")}
+    wrong = [by_id[i] for i in by_id if i in first and first[i]["fits"] == "wrong"]
+    again = [c for c in wrong if first[c["id"]]["wanted"] or asked == 1]
+    remade = []
+    if again and run_ai and not why and not st.get("fal_out"):   # (no use paying for sounds
+        #                                            nobody can judge: ChatGPT out of credits)
+        import ss_fal
+        limit = _limit(settings)             # for the whole story, earlier runs included
+        room = limit - float(st.get("fal_cost") or 0) - spent[0] if limit else \
+            max(1.0, 0.6 * spent[0])
+        jobs = []
+        for c in sorted(again, key=lambda c: c["kind"] in BEDS):
+            j0, long = c["_jobs"][0], c["end"] - c["start"]
+            prompt = _no_words(first[c["id"]]["ask_for"] or c["sound_prompt"])
+            secs = max(0.6, min(ss_fal.TEXT_MAX, long + (0.3 if c["kind"] != "shot" else 0)))
+            bed = c["kind"] in BEDS
+            cost = secs * 2 * ss_fal.PRICE[ss_fal.SFX_TEXT] + \
+                (long * ss_fal.PRICE[ss_fal.SFX_SHOT] if j0.get("shot") else 0)
+            if cost > room:
+                continue
+            room -= cost
+            mine = []
+            if j0.get("shot"):                   # watching the shot, with better words
+                mine.append(dict(j0, prompt=prompt, cands=[str(gen / f"{c['id']}_a0.wav")],
+                                 out=str(gen / f"{c['id']}_a0_.wav")))
+            mine.append(dict(j0, video=None, shot=False, loop=bed, prompt=prompt, duration=secs,
+                             cands=[str(gen / f"{c['id']}_a{k}.wav") for k in (1, 2)],
+                             out=str(gen / f"{c['id']}_a1_.wav")))      # and from words alone
+            jobs.append((c, prompt, mine))
+        flat = [j for _, _, js in jobs for j in js]
+        if flat:
+            if progress:
+                progress(0.62, f"Making {len(jobs)} sound{'s' if len(jobs) != 1 else ''} again "
+                               "that Astra said don't fit…")
+            for f in {f for j in flat for f in j["cands"]}:     # never an earlier run's
+                Path(f).unlink(missing_ok=True)
+            try:
+                run_ai(flat, lambda f, m: progress(0.62 + 0.18 * f, m) if progress else None)
+            except StoryError as ex:
+                halt.append(ex)
+        new = {c["id"]: [f for j in js for f in j["cands"] if Path(f).exists()]
+               for c, _, js in jobs}
+        jobs = [x for x in jobs if new[x[0]["id"]]]
+        # judged against what was asked for this time
+        second, why2 = {}, ""
+        if jobs and not halt:
+            try:
+                second, why2 = J.judge(
+                    [dict(item(c, new[c["id"]]), what=f"{_described(c)}. Asked for this time: "
+                          f"{p}") for c, p, _ in jobs], st["picture"], gen / "judge",
+                    lambda f, m: progress(0.8 + 0.2 * f, m) if progress else None, cancel)
+            except StoryError as ex:
+                halt.append(ex)
+        why = why or why2
+        for c, prompt, _ in jobs:
+            v = second.get(c["id"])
+            if not v:                            # paid for but not heard: better than a sound
+                shutil.copyfile(new[c["id"]][0], c["_jobs"][0]["out"])     # known to be wrong
+                c.pop("astra", None)
+                c["note"] = "Made again; Astra hasn't heard the new one yet. Play it to check."
+                remade.append(c["id"])
+                continue
+            if v["fits"] == "wrong":
+                continue
+            fits = [t["fits"] for t in v["takes"]]   # as good as the others: the one that
+            n = fits.index(v["fits"]) if c["_jobs"][0].get("shot") else v["best"]
+            shutil.copyfile(new[c["id"]][n], c["_jobs"][0]["out"])   # watched the picture
+            was = c["astra"]["hear"]
+            c["astra"] = {"fits": v["fits"], "hear": v["takes"][n]["hear"],
+                          "fault": v["takes"][n]["fault"], "was": was, "asked": prompt}
+            c["note"] = f"Astra had this one made again (the first sounded like: {was})"[:220]
+            remade.append(c["id"])
+    out = []
+    for c in wrong:
+        if c["id"] in remade:
+            continue
+        if asked == 1:
+            c["astra"]["fits"] = "kept"
+            c["note"] = f"Astra isn't happy with this one. It hears: {c['astra']['hear']}"[:220]
+            continue
+        c["keep"] = False
+        c["note"] = f"{NOT_FIT}. It hears: {c['astra']['hear']}"[:220]
+        out.append(c["id"])
+    A = st.get("astra") if asked == 1 else None
+    if not (A and "checked" in A):
+        A = {"model": ok["model"], "checked": 0, "remade": [], "removed": []}
+    A.update(checked=A["checked"] + (len(first) if asked != 1 else 0), why=why,
+             missed=len(cues) - len(first) if asked != 1 else A.get("missed", 0),
+             remade=[*A["remade"], *remade],
+             removed=[i for i in [*A["removed"], *out] if i not in remade])
+    st["astra"] = A
+    log("astra:", len(first), "of", len(cues), "sounds judged;", len(wrong), "wrong;",
+        len(remade), "made again;", len(out), "switched off")
+    return set(first)
+
+
+def her_choice(c):
+    """A sound Astra switched off and the user switched on again stays: their ear decides, also
+    in a later "Fix the audio"."""
+    A = c.get("astra") or {}
+    if c.get("keep") and A.get("fits") == "wrong":
+        A["fits"] = "kept"
+        c["note"] = f"You kept this one. Astra hears: {A.get('hear', '')}"[:220]
+
+
+def unheard(st):
+    """Made sounds that are switched on and that Astra hasn't judged yet."""
+    return [c for c in st.get("cues") or [] if c.get("keep") and c.get("file") and
+            not (c.get("astra") or {}).get("fits") and c["kind"] != "music" and
+            Path(c["file"]).exists()]
+
+
+def astra_later(st, settings, progress=None, cancel=None):
+    """"Have Astra check everything", on the sounds page: the sounds it hasn't heard yet (made
+    before, or when ChatGPT was out of credits), then the whole mix."""
+    import ss_judge as J
+    import ss_listen as L
+    ok = L.ready(fresh=True)
+    if not ok["ok"]:
+        raise StoryError(ok["why"])
+    todo = unheard(st)
+    got, why = J.judge([{"id": c["id"], "what": _described(c), "start": c["start"],
+                         "end": c["end"], "bed": c["kind"] in BEDS, "takes": [c["file"]]}
+                        for c in todo], st["picture"], Path(st["work"]) / "judge",
+                       lambda f, m: _say(progress, 0.4 * f, m), cancel) if todo else ({}, "")
+    if todo and not got:
+        raise StoryError(why or "Astra couldn't listen this time. Please try again.")
+    wrong = []
+    for c in todo:
+        v = got.get(c["id"])
+        if v:
+            c["astra"] = {k: v[k] for k in ("fits", "hear", "fault")}
+            if v["fits"] == "wrong":
+                c["keep"], c["note"] = False, f"{NOT_FIT}. It hears: {v['hear']}"[:220]
+                wrong.append(c)
+    again = [c for c in wrong if got[c["id"]]["wanted"] and c.get("source") == "fal"]
+    st["astra"] = {"model": ok["model"], "checked": len(got), "missed": len(todo) - len(got),
+                   "why": why, "remade": [], "removed": [c["id"] for c in wrong]}
+    save(st)
+    stopped = None
+    if again and uses_fal(settings) and not why:
+        verdict = {c["id"]: dict(c["astra"]) for c in again}
+        old = {c["id"]: c["file"] for c in again}
+        limit = _limit(settings)
+        room, pick = (limit - float(st.get("fal_cost") or 0)) if limit else 1e9, []
+        for c in again:                          # within the limit, counting what was spent
+            if _make_cost(c) <= room:
+                room -= _make_cost(c)
+                pick.append(c)
+        for c in pick:
+            c["sound_prompt"] = got[c["id"]]["ask_for"] or c["sound_prompt"]
+            c["seed_salt"] = str(int(c.get("seed_salt") or 0) + 1)
+            c["keep"] = True
+        if pick:
+            A = dict(st["astra"])
+            try:
+                make_sounds(st, dict(settings, astra_strict=True),
+                            lambda f, m: _say(progress, 0.4 + 0.35 * f, m), cancel,
+                            ids=[c["id"] for c in pick])
+            except StoryError as ex:
+                stopped = ex
+            good = [c["id"] for c in pick if c.get("file") and c.get("keep") and
+                    c["file"] != old[c["id"]] and (c.get("astra") or {}).get("fits") != "wrong"]
+            for c in pick:
+                hear = verdict[c["id"]]["hear"]
+                if c["id"] in good and not c.get("note"):
+                    c["note"] = f"Astra had this one made again (the first sounded like: " \
+                                f"{hear})"[:220]
+                elif c["id"] not in good:        # still wrong, or the old one was put back
+                    c["keep"] = False
+                    if c.get("file") == old[c["id"]]:
+                        c["astra"] = verdict[c["id"]]
+                        c["note"] = f"{NOT_FIT}. It hears: {hear}"[:220]
+            st["astra"] = dict(A, remade=good, removed=[i for i in A["removed"]
+                                                        if i not in good])
+    save(st)
+    if stopped:
+        raise stopped
+    if not why:
+        astra_mix(st, settings, lambda f, m: _say(progress, 0.75 + 0.25 * f, m), cancel)
+    save(st)
+    return st
+
+
+def astra_mix(st, settings, progress=None, cancel=None):
+    """Astra hears the whole mix and sets the levels it is sure of. Never stops a run: the
+    measured levels stand when it can't."""
+    import ss_listen as L
+    if settings.get("astra") is False or not L.ready(fresh=True)["ok"]:
+        return 0
+    try:
+        L.listen(st, settings, progress, cancel)
+        n = L.apply(st, [c["id"] for c in st["listen"]["changes"]
+                         if c["on"] and c["type"] != "move"])
+        st["listen"]["auto"] = n
+        save(st)
+        return n
+    except StoryError as ex:
+        if str(ex) == "Stopped.":
+            raise
+        log("astra mix skipped:", ex)
+        st["notice"] = (st.get("notice", "") + f" Astra couldn't listen to the whole mix ({ex}) "
+                        "The levels are set by measuring only.").strip()
+        save(st)
+    except Exception:
+        log_error("astra mix")
+    return 0
 
 
 def _job(c, gen, video, k, length, at=None, takes=1):
@@ -1547,7 +1861,11 @@ def within_limit(st, settings):
                for c in st["cues"] if c["kind"] in BEDS) + \
         sum(2 * min(ss_fal.TEXT_MAX, c["end"] - c["start"] + 0.3)       # two takes each
             for c in st["cues"] if c.get("no_picture"))
-    left = limit - beds * ss_fal.PRICE[ss_fal.SFX_TEXT]
+    import ss_listen                         # some is kept for what Astra has made again
+    import ss_judge
+    keep_back = 0.2 * limit if ss_listen.known()["ok"] and not ss_judge.used_up() and \
+        settings.get("astra") is not False else 0.0
+    left = limit - keep_back - beds * ss_fal.PRICE[ss_fal.SFX_TEXT]
     effects = st.get("planned_effects") or []
     order = sorted(shots, key=lambda c: (-shot_importance(c, effects), c["end"] - c["start"]))
     spent, made = 0.0, 0
@@ -1844,7 +2162,14 @@ def fix_audio(st, settings, progress=None, cancel=None):
         raise StoryError("Stopped.")
     st["listened"] = [[*k, db] for k, db in _listened_before(st, seq).items()]
     redone, remap = [], {}
-    if settings.get("fix_recheck"):          # only when she ticks it (it may spend Fal credit)
+    st.pop("dropped", None)
+    st.pop("astra_left_out", None)
+    astra = astra_recheck(st, seq, settings, lambda f, m: _say(progress, 0.15 + 0.2 * f, m),
+                          cancel)
+    if astra and astra[2] is not None:       # (None: it couldn't hear anything this time)
+        remap = dict(astra[1])
+        st["dropped"] = [str(i) for i in astra[2]]
+    elif settings.get("fix_recheck"):        # only when she ticks it (it may spend Fal credit)
         redone, remap = double_check(st, seq, settings,
                                      lambda f, m: _say(progress, 0.15 + 0.2 * f, m), cancel)
     if settings.get("fix_clean"):            # cleaned copies of her audio, music dipped
@@ -1853,6 +2178,8 @@ def fix_audio(st, settings, progress=None, cancel=None):
     else:                                    # just the volumes, with Audio Gain
         st["volume_only"] = True
         volume_only(st, seq, progress, cancel, lo=0.35, hi=0.62)
+    if st.get("dropped"):                    # sounds that don't fit: not in the copy
+        st["clips"] = [c for c in st["clips"] if str(c.get("id")) not in st["dropped"]]
     tidied = tidy_made(st, remap, lambda f, m: _say(progress, 0.62 + 0.04 * f, m))
     if tidied:
         st["levels"].append(
@@ -1864,6 +2191,8 @@ def fix_audio(st, settings, progress=None, cancel=None):
         st, seq, lambda f, m: _say(progress, 0.66 + 0.2 * f, m), cancel)
     if remap:                                # the copy plays the remade sounds (new files)
         st["audio_map"] = dict(st.get("audio_map") or {}, **remap)
+    if astra and astra[0]:
+        st["levels"] = astra[0] + st["levels"]
     if redone:
         st["levels"] = [f"Remade {len(redone)} sound effect(s) that didn't come out right "
                         "(each is a new file; your other projects keep the old one): "
@@ -1879,7 +2208,225 @@ def fix_audio(st, settings, progress=None, cancel=None):
     save(st)
     out = finish(st, settings, lambda f, m: _say(progress, 0.86 + 0.14 * f, m), cancel,
                  label="audio fixed")
+    if st.get("astra_left_out") and out.get("project"):   # one that is in this copy later on
+        name = os.path.normcase(str(Path(out["project"]).with_suffix("")))   # was put back
+        for k in st["astra_left_out"]:
+            v = st["astra_heard"][k]
+            v["left_out_of"] = [*(v.get("left_out_of") or []), name][-6:]
+        save(st)
     return out
+
+
+def sound_key(f):
+    """One made sound, whichever copy of it a project plays (tidied, or as an mp3)."""
+    p = Path(f)
+    return os.path.normcase(str(p.with_name(p.stem.replace(" (tidied)", ""))))
+
+
+def _place(a):
+    """Where a clip's file would start on the timeline: pieces of one cut-up clip share it."""
+    return a["start"] - a.get("src_in", 0.0) / (a.get("speed") or 1.0)
+
+
+def _heard_before(keys):
+    """What is already known about these made sounds from every saved run: ({key: (work folder,
+    run, cue)}, {key: verdict}). The newest run counts, but a sound the user chose to keep
+    stays kept, and one they had remade by hand in "Change a sound" is their choice too."""
+    owners, known = {}, {}
+
+    def learn(k, v):
+        was = known.get(k) or {}
+        if was.get("fits") == "kept":
+            return
+        known[k] = dict({x: was[x] for x in ("new", "left_out_of", "ask_for") if x in was}, **v)
+    files = []
+    for pat in ("*/state*.json", "*/changes/*/state.json"):
+        for f in WORK.glob(pat):
+            try:
+                files.append((f.stat().st_mtime, f))
+            except OSError:
+                pass
+    for _, sf in sorted(files, key=lambda x: x[0]):
+        try:
+            prev = json.loads(sf.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        for k, v in (prev.get("astra_heard") or {}).items():
+            if k.split("|")[0] in keys:
+                learn(k, v)
+        by_hand = sf.parent.parent.name == "changes"
+        for c in prev.get("cues") or []:
+            k = sound_key(c["file"]) if c.get("file") else ""
+            if k in keys:
+                owners[k] = (sf.parent, prev, c)
+                if by_hand:
+                    learn(k, {"fits": "kept"})
+                elif (c.get("astra") or {}).get("fits"):
+                    learn(k, c["astra"])
+    return owners, known
+
+
+def astra_recheck(st, seq, settings, progress=None, cancel=None):
+    """"Fix the audio": Astra hears each StoryStudio sound on the timeline beside its picture.
+    A wrong one is made again when the user chose that (it uses Fal credit, within the spending
+    limit), otherwise it is left out of the copy. Never touched: the user's own sounds, music,
+    sounds inside nested sequences, a copy of a sound the user placed somewhere else, and one
+    they kept or put back. A sound judged once keeps its verdict, so a second run doesn't change
+    its mind. Returns (notes, {file: new file}, [clip ids to leave out]); the last is None when
+    Astra couldn't hear anything, and the whole answer is None when it isn't set up."""
+    import ss_judge as J
+    import ss_listen as L
+    import ss_mix
+    ok = L.ready(fresh=True)
+    if not ok["ok"]:
+        return None
+    clips = {}
+    for a in seq["audio"]:                       # (not the clips inside nested sequences)
+        if not a.get("nested") and a.get("file") and a.get("id") and \
+                ss_mix.is_storysound_sound(a["file"]) and a.get("tag") != "music" and \
+                Path(a["file"]).exists() and a["end"] - a["start"] > 0.2:
+            clips.setdefault(sound_key(a["file"]), []).append(a)
+    owners, known = _heard_before(set(clips))
+    here = os.path.normcase(str(Path(st["project"]).with_suffix("")))
+    ours = {}                                    # key -> the clips that verdict is about
+    for k, uses in clips.items():
+        c = owners[k][2] if k in owners else None
+        if c and c["kind"] == "music":
+            continue
+        uses.sort(key=lambda a: a["start"])
+        moved = False
+        if not (c and c["kind"] in BEDS):        # an effect: the one at its own shot
+            at = c.get("place_at", c["start"]) if c else _place(uses[0])
+            first = min(uses, key=lambda a: abs(_place(a) - at))
+            mine = [a for a in uses if abs(_place(a) - _place(first)) < 0.25]
+            uses, moved = mine, len(mine) < len(uses)
+        a, cut = uses[0], ""
+        if a.get("src_in", 0.0) > 0.3:           # the user cut its start off: that is what is
+            cut = f"|{a['src_in']:.1f}"          # heard and judged
+        ours[k + cut] = {"uses": uses, "cue": c, "base": k, "alone": not moved and not cut}
+    if not ours:
+        return [], {}, []
+    for k in ours:
+        v = known.get(k) or {}
+        if v.get("fits") == "wrong" and any(here.startswith(x)
+                                            for x in v.get("left_out_of") or []):
+            v["fits"] = "kept"                   # left out of this copy, and put back since
+    items = []
+    for n, (k, o) in enumerate(ours.items()):
+        if (known.get(k) or {}).get("fits"):
+            continue
+        c, a = o["cue"], o["uses"][0]
+        end = max(x["end"] for x in o["uses"]) if not (c and c["kind"] in BEDS) else a["end"]
+        items.append({"id": f"s{n:03d}", "key": k, "takes": [a["file"]], "start": a["start"],
+                      "end": end, "from": a.get("src_in", 0.0),
+                      "secs": (end - a["start"]) * (a.get("speed") or 1.0),
+                      "what": _described(c) if c else sound_name(a["file"]),
+                      "bed": c["kind"] in BEDS if c else " - Shot " not in Path(a["file"]).stem
+                      and a["end"] - a["start"] >= 8})
+    got, why = J.judge(items, st["picture"], Path(st["work"]) / "judge",
+                       lambda f, m: progress(0.6 * f, m) if progress else None,
+                       cancel) if items else ({}, "")
+    for it in items:
+        if it["id"] in got:
+            v = got[it["id"]]
+            known[it["key"]] = dict(known.get(it["key"]) or {}, **{
+                x: v[x] for x in ("fits", "hear", "fault", "wanted", "ask_for")})
+    wrong = [k for k in ours if (known.get(k) or {}).get("fits") == "wrong"]
+    if items and not got and not wrong:          # nothing heard this time
+        return ["Astra couldn't check the made sounds this time" +
+                (f": {why}" if why else ".")], {}, None
+    kept = sum(1 for k in ours if (known.get(k) or {}).get("fits") == "kept")
+    remap, notes, spent, skipped = {}, [], 0.0, 0
+
+    def swap(k, new):
+        """The copy plays the new sound, as the kind of file Premiere expects."""
+        for old in {a["file"] for a in ours[k]["uses"]}:
+            f = new
+            if Path(old).suffix.lower() != Path(new).suffix.lower():
+                f = str(Path(new).with_suffix(Path(old).suffix))
+                if not Path(f).exists():
+                    run([ffmpeg(), "-y", "-v", "error", "-i", new, "-b:a", "320k", f])
+            remap[old] = f
+        a = ours[k]["uses"][0]
+        name = ours[k]["cue"]["what"] if ours[k]["cue"] else sound_name(a["file"])
+        notes.append(f"Made again: {fmt_time(a['start'])} {name} (Astra heard: "
+                     f"{known[k].get('hear', '')})")
+    for k in wrong:                              # made again (and paid for) by an earlier run
+        new = known[k].get("new") or ""
+        if new and ours[k]["alone"] and Path(new).exists():
+            swap(k, new)
+    todo = [k for k in wrong if ours[k]["uses"][0]["file"] not in remap]
+    if todo and settings.get("fix_recheck") and uses_fal(settings):
+        by_run = {}
+        for k in todo:
+            o = ours[k]
+            if o["cue"] and o["alone"] and known[k].get("wanted", True) and \
+                    Path(owners[k][1].get("picture") or "").exists():
+                by_run.setdefault(owners[k][0], []).append(k)
+        limit = _limit(settings)
+        for w, ks in by_run.items():
+            prev = load(w, "cues")
+            cues = {sound_key(c["file"]): c for c in prev.get("cues") or [] if c.get("file")}
+            before = float(prev.get("fal_cost") or 0.0)
+            room, pick = (limit - before) if limit else 1e9, []
+            for k in ks:
+                cost = _make_cost(cues[k]) if k in cues else 0.0
+                if k in cues and cost <= room:
+                    room -= cost
+                    pick.append(k)
+                else:
+                    skipped += k in cues
+            if not pick:
+                continue
+            for k in pick:
+                c = cues[k]
+                c["sound_prompt"] = known[k].get("ask_for") or c["sound_prompt"]
+                c["seed_salt"] = str(int(c.get("seed_salt") or 0) + 7)
+                c["keep"] = True                 # (it may have been switched off since)
+            stopped = None
+            try:
+                make_sounds(prev, dict(settings, astra_strict=True),
+                            lambda f, m: progress(0.6 + 0.4 * f, m) if progress else None,
+                            cancel, ids=[cues[k]["id"] for k in pick])
+            except StoryError as ex:
+                stopped = ex
+            spent += float(prev.get("fal_cost") or 0.0) - before
+            for k in pick:
+                c = cues[k]
+                if c.get("file") and c.get("keep") and sound_key(c["file"]) != k and \
+                        (c.get("astra") or {}).get("fits") != "wrong":
+                    known[k]["new"] = c["file"]
+                    if (c.get("astra") or {}).get("fits"):
+                        known[sound_key(c["file"])] = c["astra"]
+                    swap(k, c["file"])
+            if stopped:                          # what was paid for is remembered
+                st["astra_heard"] = known
+                save(st)
+                raise stopped
+    drop = []
+    for k in wrong:
+        uses = ours[k]["uses"]
+        if uses[0]["file"] in remap:
+            continue
+        drop += [a["id"] for a in uses]
+        name = ours[k]["cue"]["what"] if ours[k]["cue"] else sound_name(uses[0]["file"])
+        notes.append(f"Taken out: {fmt_time(uses[0]['start'])} {name} (Astra heard: "
+                     f"{known[k].get('hear', '')})")
+    st["astra_heard"] = known
+    st["astra_left_out"] = [k for k in wrong if ours[k]["uses"][0]["file"] not in remap]
+    log("astra recheck:", len(items), "judged,", len(ours) - len(items), "known;", len(wrong),
+        "wrong;", len(remap), "made again;", len(drop), "clips left out")
+    left = len(items) - len(got)
+    head = [f"Astra checked {len(ours) - left} made sounds with their pictures: " + (
+        f"{len(wrong)} didn't fit." if wrong else "nothing needed to go." if kept
+        else "they all fit.") + (f" {kept} you chose to keep." if kept else "") +
+        (f" That used about ${spent:.2f} of Fal credit." if spent else "") +
+        (f" {skipped} weren't made again because of your spending limit." if skipped else "") +
+        (f" {left} couldn't be checked{' (' + why.rstrip('.') + ')' if why else ''}."
+         if left else "") +
+        (" If you want one back, copy it into the new project in Premiere: it is then left "
+         "alone." if drop else "")]
+    return head + sorted(notes, key=lambda n: n.startswith("Taken")), remap, drop
 
 
 def double_check(st, seq, settings, progress=None, cancel=None):
@@ -2094,6 +2641,7 @@ def write_premiere(st, kept, label="with sound"):
         n = w.nudge_gain(st.get("gain_changes") or {})
         if st.get("audio_map"):                 # remade sounds (new files)
             w.repoint(st["audio_map"])
+        w.leave_out(st["seq_uid"], st.get("dropped"))
         w.save(out)
         log("wrote volume-only project", out, n, "clips")
         return str(out)
@@ -2128,7 +2676,8 @@ def write_premiere(st, kept, label="with sound"):
                               repoint=st.get("audio_map") or None,
                               reset=st.get("reset_items") or None,
                               detach=st.get("clip_files") or None,
-                              nudge=st.get("listen_gain") or None)
+                              nudge=st.get("listen_gain") or None,
+                              leave_out=st.get("dropped") if st.get("mode") == "audio" else None)
     return path
 
 

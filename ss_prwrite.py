@@ -571,6 +571,19 @@ class Writer:
             done += 1
         return done
 
+    def leave_out(self, seq_uid, ids):
+        """Takes these sound clips off the timeline (StoryStudio's own, that don't fit)."""
+        if not ids:
+            return 0
+        import ss_change
+        seq, ids, n = self.sequence(seq_uid), {str(i) for i in ids}, 0
+        for it in _all_items(self, seq):
+            if it["kind"] == "audio" and str(it["id"]) in ids:
+                ss_change._drop(self, seq, it)
+                n += 1
+        log("left out", n, "of", len(ids), "sounds that don't fit")
+        return n
+
     def reset_items(self, levels):
         """levels: {AudioClipTrackItem id: clip volume in dB}. In StoryStudio's copy each of
         these clips loses its audio effects (Essential Sound noise reduction, limiter,
@@ -1663,7 +1676,7 @@ def write_markers(project_path, seq_uid, markers, out_path):
 
 
 def write_project(project_path, seq_uid, tracks, out_path, sound_dir, repoint=None,
-                  reset=None, detach=None, link=False, nudge=None):
+                  reset=None, detach=None, link=False, nudge=None, leave_out=None):
     """tracks: [(track_name, [ {file, start, duration, name}, ...]), ...].
     repoint: {original audio file: cleaned copy} for the storyteller's own narration/music.
     nudge: {track item id: dB} added to those clips' Audio Gain (the music, after listening).
@@ -1682,6 +1695,7 @@ def write_project(project_path, seq_uid, tracks, out_path, sound_dir, repoint=No
     if nudge:
         n = w.nudge_gain(nudge)
         log("changed the Audio Gain of", n, "clips after listening")
+    w.leave_out(seq_uid, leave_out)
     tmpl, ext = w.template_item(".wav")
     if tmpl is None:                         # a picture-only timeline: StoryStudio's own clip
         tmpl, ext = w.spare_template(), ".wav"

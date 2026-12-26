@@ -193,7 +193,8 @@ def ask(prompt, schema, system=None, images=None, timeout=1200, audio=None, use_
     """One request to ChatGPT; returns the structured answer (a dict).
     images: [(label, path_to_jpg), ...], attached in that order.
     audio: a sound file for a model that can hear (use_model: hearing_model()). It is put in
-    an otherwise empty folder as "sound.mp3" and the model loads it into its own hearing."""
+    an otherwise empty folder as "sound.mp3" and the model loads it into its own hearing.
+    Several sounds: a dict {"name.mp3": file}, each put there under its name."""
     exe = find()
     if not exe:
         raise StoryError("ChatGPT isn't set up yet. Open Settings in StoryStudio to set it up.")
@@ -204,9 +205,13 @@ def ask(prompt, schema, system=None, images=None, timeout=1200, audio=None, use_
     tmp = Path(tempfile.mkdtemp(dir=work))
     sf, of = tmp / "schema.json", tmp / "answer.json"
     sf.write_text(json.dumps(strict(schema)), encoding="utf8")
+    if audio and not isinstance(audio, dict):
+        audio = {"sound.mp3": audio}
     full = ((system + "\n\n") if system else "") + prompt + (
-        "\n\nThe sound is the file sound.mp3 in this folder. Load it into your own audio input "
-        "and listen to it yourself. Don't measure or transcribe it with code or other programs, "
+        ("\n\nThe sound is the file sound.mp3 in this folder. Load it into your own audio input "
+         "and listen to it yourself. " if len(audio) == 1 else
+         f"\n\nThe sounds are the files {', '.join(audio)} in this folder. Load every one of "
+         "them into your own audio input and listen to each yourself. ") + "Don't measure or transcribe it with code or other programs, "
         "don't open any other file and don't search the web. Answer only from what you hear, "
         "the text and the attached pictures." if audio else
         "\n\nAnswer only from what is given here (the text and the attached pictures). Don't "
@@ -217,7 +222,8 @@ def ask(prompt, schema, system=None, images=None, timeout=1200, audio=None, use_
         # a folder made by mkdtemp (Windows makes those for this user alone)
         hear = empty = work / ("listen-" + tmp.name)
         empty.mkdir()
-        shutil.copyfile(audio, empty / "sound.mp3")
+        for name, path in audio.items():
+            shutil.copyfile(path, empty / name)
     use_model = use_model or model()
     common = ["--skip-git-repo-check", "--output-schema", str(sf), "-o", str(of), "--json"]
     if images:
@@ -261,6 +267,10 @@ def ask(prompt, schema, system=None, images=None, timeout=1200, audio=None, use_
         if any(k in low for k in ("not logged in", "login", "unauthorized", "401", "sign in")):
             raise StoryError("ChatGPT isn't signed in. Open Settings in StoryStudio and sign "
                              "in, then try again.")
+        if "out of credits" in low or "add credits" in low:
+            raise StoryError("Your ChatGPT usage limit is reached: ChatGPT says your account is "
+                             "out of credits. It works again when your plan resets or you add "
+                             "credits in ChatGPT.")
         if any(k in low for k in ("usage limit", "rate limit", "limit reached", "quota", "429")):
             raise StoryError("You've reached your ChatGPT usage limit for now. It resets after "
                              "a while.")

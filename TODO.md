@@ -10,6 +10,15 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **ChatGPT credits:** Claude's tests on 2026-12-25 used up the last of your ChatGPT credits.
+  Astra can't listen until your ChatGPT plan resets or you add credits in ChatGPT. Until then
+  StoryStudio still works: it stops at the list of sounds and says Astra couldn't check them.
+- **Astra leads the sounds (1.39.0):** press "Update now". When ChatGPT works again, run **Add
+  sound effects** on your next story and leave **Go straight to my movie** on. For a story that
+  already has its sounds, open its sounds page and press **Have Astra check them**. If Astra
+  takes out a sound you like, switch it back on: it then stays. Tell Claude if Astra is too
+  strict or lets wrong sounds through, with the time in the story.
+
 - **Fix the audio with Astra always listening (1.38.0):** press "Update now". Open **The Fluffy
   Cloud** project you use for Fix the audio (the "(with sound)" copy, not the "audio fixed" one),
   go to **Fix the audio**, switch on **Also clean up voices and dip the music** (that is what
@@ -88,6 +97,15 @@ section. (This page is public on GitHub: no keys, emails or names.)
   keeps only the first.
 
 ## Done
+
+- 2026-12-25 (1.39.0): "the sound machine is still clunky", "Astra needs to have the main part in
+  the sound effects and sound levels", "if she says a sound effect doesn't sound right then it
+  needs removed or rerun". Astra now hears every made sound beside its picture and keeps the
+  better version; wrong ones are made again (within the spending limit) or switched off; then it
+  sets the levels, and the Premiere copy is made in the same run. Fix the audio takes wrong
+  StoryStudio sounds out of the copy, or makes them again if that is switched on. Pressing Stop
+  no longer loses sounds that were already made. The buttons on the sounds page no longer run
+  off the edge of a small window.
 
 - 2026-12-25 (1.38.0): "the sound levels are still all over the place....is astra set to always
   listen?", "in fix audio, astra should always be included", "I can't even find Listen to the

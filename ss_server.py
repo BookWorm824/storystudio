@@ -383,7 +383,7 @@ def review_view():
             "can_voice": bool(st.get("cartoon") or st.get("movie_type") == "cartoon"),
             "fal_out": bool(st.get("fal_out")),
             "voices": sum(1 for c in st.get("cues", []) if c["kind"] == "voice"),
-            "listen": listen_view(st),
+            "listen": listen_view(st), "astra": astra_view(st),
             "cues": [cue_view(c) for c in st.get("cues", [])]}
 
 
@@ -397,6 +397,32 @@ def listen_view(st):
         return None
 
 
+def astra_time(st):
+    """About how long Astra takes to check every sound and make some again, in seconds."""
+    import ss_listen
+    if ss_listen.known()["ok"] is False:
+        return 0
+    n = len(st.get("cues") or []) or max(8, st["duration"] / 5)
+    return 60 + n * 5
+
+
+def astra_view(st):
+    """What Astra did with the sounds, for the top of the sounds page."""
+    import storysound as E
+    import ss_listen
+    A = (st or {}).get("astra") or {}
+    left = len(E.unheard(st)) if st else 0
+    if not A and not (left and ss_listen.known()["have"]):
+        return None
+    by_id = {c["id"]: c for c in st.get("cues", [])}
+    return {"model": A.get("model", ""), "why": A.get("why", ""), "left": left,
+            "can": ss_listen.known()["have"], "checked": A.get("checked", 0),
+            "missed": A.get("missed", 0), "levels": (st.get("listen") or {}).get("auto"),
+            "remade": sum(1 for i in A.get("remade", []) if i in by_id),
+            "removed": sum(1 for i in A.get("removed", []) if i in by_id and
+                           not by_id[i].get("keep"))}
+
+
 def outputs_view():
     st = S.st
     out = (st or {}).get("outputs") or {}
@@ -408,7 +434,7 @@ def outputs_view():
             "overlay": out.get("overlay", ""), "lyrics": (st or {}).get("lyrics_text", ""),
             "source": (st or {}).get("project", ""), "seq_uid": (st or {}).get("seq_uid", ""),
             "video_out": out.get("video_out", ""), "video_source": (st or {}).get("video", ""),
-            "spots": karaoke_spots(st)}
+            "spots": karaoke_spots(st), "astra": astra_view(st)}
 
 
 def karaoke_spots(st):
@@ -511,7 +537,7 @@ def run_job(title, work, then, phases):
 def choices(opts=None):
     s = dict(S.settings)
     s.update({k: v for k, v in (opts or {}).items() if k in core.DEFAULTS or k in (
-        "best_of", "hf_key", "add_music", "only_shots")})
+        "best_of", "hf_key", "add_music", "only_shots", "straight")})
     return s
 
 
@@ -586,7 +612,7 @@ def api(name, a):
     if name == "hello":
         return {"settings": {k: S.settings.get(k) for k in (
                     "busy", "add_music", "use_local", "use_freesound", "best_of",
-                    "sound_source", "fal_limit", "karaoke_rows", "karaoke_style", "karaoke_color",
+                    "sound_source", "fal_limit", "straight", "karaoke_rows", "karaoke_style", "karaoke_color",
                     "karaoke_highlight")},
                 "has_fs_key": bool(S.settings.get("freesound_key")),
                 "has_hf_key": bool(S.settings.get("hf_key")),
@@ -701,7 +727,8 @@ def api(name, a):
                 "share": e.get("share"),
                 "cost": round(e["cost"], 2) if "cost" in e else None}
     if name == "save_settings":
-        for k in ("busy", "add_music", "use_local", "use_freesound", "best_of", "sound_source"):
+        for k in ("busy", "add_music", "use_local", "use_freesound", "best_of", "sound_source",
+                  "straight"):
             if k in a:
                 S.settings[k] = a[k]
         if "fal_limit" in a:
@@ -739,10 +766,21 @@ def api(name, a):
         def work(progress, cancel, phase):
             phase(0)
             E.analyze(st, s, progress, cancel)
-            phase(1, E.estimate(st, s, n_cues=len(st["cues"]))["sounds"])
+            phase(1, E.estimate(st, s, n_cues=len(st["cues"]))["sounds"] + astra_time(st))
             E.make_sounds(st, s, progress, cancel)
+            phase(2)                             # Astra hears it all together: the levels
+            E.astra_mix(st, s, progress, cancel)
+            A = st.get("astra") or {}            # only when Astra really checked them
+            if s.get("straight", True) and A.get("checked") and not A.get("why") and \
+                    not st.get("fal_out") and any(
+                    c.get("keep") and c.get("file") for c in st["cues"]):
+                phase(3)                         # no stop on the way: into the Premiere copy
+                E.finish(st, s, progress, cancel)
+                S.job.then = "done"
+        import ss_listen
         return {"job": run_job("Finding sounds for your movie", work, "review",
-                               [est["prepare"] + est["plan"], est["sounds"]])}
+                               [est["prepare"] + est["plan"], est["sounds"] + astra_time(st),
+                                60 * ss_listen.minutes(st), est["finish"]])}
     if name == "start_fix_audio":
         api("save_settings", {k: v for k, v in a.items() if not k.startswith("fix_")})
         if not a.get("fix_chosen"):
@@ -1397,11 +1435,13 @@ def api(name, a):
             for c in st["cues"]:
                 if a.get("kind") in (None, "", c["kind"]):
                     c["keep"] = bool(a["keep"])
+                    E.her_choice(c)
             E.save(st)
             return {"review": review_view()}
         c = next(x for x in st["cues"] if x["id"] == a["id"])
         if name == "toggle":
             c["keep"] = bool(a.get("keep", not c.get("keep")))
+            E.her_choice(c)
         elif name == "nudge" and c.get("file"):
             c["place_at"] = round(max(0.0, c["place_at"] + float(a["by"])), 3)
         elif name == "louder" and c.get("file"):
@@ -1422,6 +1462,12 @@ def api(name, a):
                                    "review", [sec])}
         E.save(st)
         return {"cue": cue_view(c)}
+    if name == "start_astra":                    # Astra hears every sound, then the whole mix
+        import ss_listen as L
+        st, s = S.st, choices()
+        return {"job": run_job("Astra is checking your sounds",
+                               lambda p, c, ph: E.astra_later(st, s, p, c), "review",
+                               [30 + 5 * len(E.unheard(st)) + 60 * L.minutes(st)])}
     if name == "start_listen":                   # ChatGPT's hearing model listens to the mix
         import ss_listen as L
         st, s = S.st, choices()

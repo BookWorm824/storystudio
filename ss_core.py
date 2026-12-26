@@ -126,6 +126,8 @@ DEFAULTS = {
     "loudness_target": -14.0,  # YouTube
     "fix_clean": False,        # fix the audio: also clean voices and dip music (new files)
     "fix_recheck": False,      # fix the audio: also remake bad StoryStudio sounds (may use Fal)
+    "straight": True,          # sounds: Astra checks and sets everything, then straight into
+                               # the Premiere copy (no stop at the list first)
     "last_folder": "",
 }
 
