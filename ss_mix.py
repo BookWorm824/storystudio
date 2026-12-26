@@ -20,7 +20,7 @@ from ss_core import StoryError, ffmpeg, fmt_time, log, log_error, probe, run
 import ss_media as M
 
 DIALOGUE_TARGET = -18.0       # every narration clip (LUFS)
-MUSIC_ALONE = -24.0           # music when nobody is talking
+MUSIC_ALONE = -27.0           # music when nobody is talking (effects still show over it)
 MUSIC_UNDER = -31.0           # music under narration (about 13 dB below the voice)
 HOLD_GAP = 2.5                # music/backgrounds stay down through pauses shorter than this
 SONG_TARGET = -16.0           # music videos: the song is the main sound
@@ -248,6 +248,32 @@ def _duck_curve(t_seq, speech, depth_db, attack=0.35, release=0.8):
     return d
 
 
+def ride(a, rate, L):
+    """A song has loud and soft parts of its own; under a story they make the music jump up
+    and down. This is the slow hand on the fader that evens them out. a: the stretch used, L:
+    its loudness. Returns (seconds, dB) to add. Silences and fade-outs are left alone."""
+    hop = max(1, int(0.25 * rate))
+    n = len(a) // hop
+    if n < 24 or L < -60:                        # under 6 seconds: nothing to ride
+        return np.array([0.0]), np.array([0.0])
+    e = np.zeros(n)
+    for k in range(0, n, 240):                   # a minute at a time: long songs, little memory
+        k0, k1 = max(0, k - 4), min(n, k + 240)      # (a second early, so the filter settles)
+        y = M._k_weight(np.asarray(a[k0 * hop:k1 * hop], dtype=np.float64), rate)
+        e[k:k1] = (y ** 2).sum(axis=1).reshape(k1 - k0, hop).mean(axis=1)[k - k0:]
+
+    def smooth(x, k):
+        pad = np.pad(x, (k // 2, k - 1 - k // 2), mode="edge")
+        return np.convolve(pad, np.ones(k) / k, mode="valid")
+    lk = -0.691 + 10 * np.log10(smooth(e, 12) + 1e-12)           # over 3 seconds
+    g = np.clip(0.85 * (L - lk), -10.0, 8.0)
+    g *= np.clip((lk - (L - 24.0)) / 8.0, 0.0, 1.0) * (g > 0) + (g <= 0)
+    g = smooth(smooth(g, 6), 6)
+    heard = lk > L - 12                          # keep the average where it was
+    g -= 10 * np.log10(np.mean(e[heard] * 10 ** (g[heard] / 10)) / np.mean(e[heard]))
+    return (np.arange(n) + 0.5) * hop / rate, g
+
+
 def _out_ext(src):
     ext = Path(src).suffix.lower()
     return ext if ext in (".wav", ".mp3", ".m4a", ".aac", ".flac") else ".wav"
@@ -450,6 +476,9 @@ def process(clips, speech, work, out_dir, song_video=False, progress=None, origi
                     duck = 0.0 if (song_video or not speech) else MUSIC_UNDER - MUSIC_ALONE
                     gg = base + (_duck_curve(t_seq, held, duck, attack=0.6, release=1.5)
                                  if duck else 0 * t)
+                    if duck and len(a):          # under a story: even, all the way through
+                        rt, rg = ride(a, rate, L)
+                        gg = gg + np.interp(t - s0, rt, rg)
                     music_moves.append((c, L + c["gain_db"], base))
                 knots_t.append(t)
                 knots_g.append(gg)

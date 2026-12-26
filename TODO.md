@@ -10,13 +10,18 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
-- **Have ChatGPT listen to the mix (1.37.0):** press "Update now". On the sounds page (after
-  the sounds are made, before "Put them in my movie") press **Listen to the mix**. ChatGPT's
-  model that can hear (GPT-6.3 Astra) listens to the whole movie, about 6 minutes for a
-  20-minute story, then lists the sounds it couldn't hear, the ones that are too loud, and
-  how the music and background sit. Untick anything you don't want, press **Make the ticked
-  changes**, then **Put them in my movie**. Tell Claude whether the levels come out better.
-  It is good at loudness, not at exact timing: it does not line sounds up to the frame.
+- **Fix the audio with Astra always listening (1.38.0):** press "Update now". Open **The Fluffy
+  Cloud** project you use for Fix the audio (the "(with sound)" copy, not the "audio fixed" one),
+  go to **Fix the audio**, switch on **Also clean up voices and dip the music** (that is what
+  evens out the music), and press the button. It takes about 4 to 6 minutes for a 5-minute
+  story. Then listen in Premiere and tell Claude if any place is still too loud or too quiet,
+  with the time.
+- **Fluffy Cloud, sounds that don't fit:** Astra hears four sounds as running water that should be
+  something else: the cloud's wink (1:41), the sun's glow (3:37), the cloud's little hop (4:06)
+  and the sun's smile (4:14). Listen to them; to replace one, make it again on the sounds page
+  (this uses Fal credit) or switch it off.
+- **Listen to the mix** is now at the top of the sounds page, above "Put them in my movie" (it
+  was hidden by a mistake of Claude's in 1.37.0).
 - **Old School House, "no sound effects" and "my music track is gone":** when Astra listened
   to that mix it could hear the music all the way through, but 57 of the 136 effects were
   faint or couldn't be heard under the narration and music, which fits what you heard. The
@@ -84,6 +89,14 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Done
 
+- 2026-12-25 (1.38.0): "the sound levels are still all over the place....is astra set to always
+  listen?", "in fix audio, astra should always be included", "I can't even find Listen to the
+  mix". Astra now always listens as part of Fix the audio and makes the clear changes itself (in
+  the copy only, each one listed). Measured on a copy of Fluffy Cloud: the voices were already
+  even; the jumps came from the music's own loud and soft parts, some made sounds ending in a
+  loud pop, and wind and sky backgrounds that were nearly all deep rumble. All three are fixed.
+  Files that Windows won't open for a moment are tried again instead of skipped. The Listen
+  button shows straight away.
 - 2026-12-25 (1.37.0): "the sound is not working well for keeping level good..can you add in
   astra to be able to aid in watching the video and getting the sound effets lined up and the
   volume on narration, sound effects, and music levels right". New on the sounds page: **Have

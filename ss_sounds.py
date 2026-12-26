@@ -4,6 +4,7 @@ import json
 import math
 import os
 import subprocess
+import time
 import sys
 import urllib.parse
 import urllib.request
@@ -405,8 +406,12 @@ def freesound_get(hit, out_path):
 # ---------------------------------------------------------------------------
 def load48(src):
     """Any audio file -> (n, 2) float32 at 48 kHz."""
-    r = subprocess.run([ffmpeg(), "-v", "error", "-i", str(src), "-ac", "2", "-ar", str(SR),
-                        "-f", "f32le", "-"], capture_output=True, **NOWIN)
+    for wait in (0.3, 1.0, 2.0, 0):              # refused for a moment (see ss_core.run)
+        r = subprocess.run([ffmpeg(), "-v", "error", "-i", str(src), "-ac", "2", "-ar", str(SR),
+                            "-f", "f32le", "-"], capture_output=True, **NOWIN)
+        if r.returncode == 0 or not wait or b"Permission denied" not in (r.stderr or b""):
+            break
+        time.sleep(wait)
     a = np.frombuffer(r.stdout[: len(r.stdout) // 8 * 8], dtype=np.float32)
     return a.reshape(-1, 2).copy()
 
@@ -506,6 +511,60 @@ def normalise(a, lufs_target, level=None):
     peak = float(np.abs(a).max()) or 1.0
     g = min(g, 20 * math.log10(0.89 / peak))       # keep peaks under -1 dBFS
     return (a * 10 ** (g / 20)).astype(np.float32), g
+
+
+def drop_rumble(a, hz):
+    """Takes out what lies below hz (24 dB an octave, timing untouched). Made wind and sky
+    backgrounds can be nearly all deep rumble: loudness meters and small speakers don't show
+    it, but it booms on good ones and makes the whole mix pump."""
+    if len(a) < SR // 10:
+        return a
+    n = len(a)
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    h = 1.0 / np.sqrt(1.0 + (hz / np.maximum(f, 0.01)) ** 8)
+    return np.stack([np.fft.irfft(np.fft.rfft(a[:, k].astype(np.float64)) * h, n)
+                     for k in range(a.shape[1])], axis=1).astype(np.float32)
+
+
+def rumbles(a, hz=60.0):
+    """Is the deep rumble below hz stronger than everything that can be heard?"""
+    x = a.mean(axis=1) if len(a) else np.zeros(0)
+    if len(x) < SR // 2:
+        return False
+    p, f = np.abs(np.fft.rfft(x)) ** 2, np.fft.rfftfreq(len(x), 1.0 / SR)
+    return float(p[f < hz].sum()) > 4.0 * float(p[f >= hz].sum())
+
+
+def cut_end_pop(a):
+    """Sounds made from a picture often end in a pop: a burst in the last third of a second,
+    far louder than the sound itself. It is a fault, and because effects are set by their
+    loudest moment it also made the real sound nearly silent. Returns (sound, was there a
+    pop). The length stays the same."""
+    fr = int(0.02 * SR)
+    n = len(a) // fr
+    tail = int(0.35 / 0.02)
+    if n < 3 * tail:                             # under a second: the end is the sound
+        return a, False
+    e = (a[:n * fr].astype(np.float64) ** 2).mean(axis=1).reshape(n, fr).mean(axis=1)
+    if len(a) > n * fr:                          # the last bit counts with the last frame
+        e[-1] = max(e[-1], float((a[n * fr:].astype(np.float64) ** 2).mean()))
+    db = 10 * np.log10(e + 1e-12)
+    over = np.nonzero(db[n - tail:] > db[:n - tail].max() + 6.0)[0]
+    if not len(over) or db[n - tail:].max() < -60:
+        return a, False
+    # a door slam or a splash just before the cut dies away; a pop is still loud at the very
+    # end (the last 12 thousandths are the fade every sound gets, so look just before them)
+    if db[n - 3:].max() < db[n - tail:].max() - 9.0:
+        return a, False
+    at = max(0, n - tail + int(over[0]) - 2) * fr    # just before it starts
+    fade = min(int(0.03 * SR), at)
+    out = a.copy()
+    out[at - fade:at] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    out[at:] = 0
+    rest = momentary_max(out)
+    if rest < -58 or rest < momentary_max(a) - 30:   # nothing else there: that WAS the sound
+        return a, False
+    return out, True
 
 
 def write_wav(a, path):

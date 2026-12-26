@@ -19,6 +19,7 @@ there is no picture) when it lands on top of a spoken line or away from its mome
 story, and those are offered unticked.
 """
 import math
+import re
 import shutil
 import statistics
 import threading
@@ -112,7 +113,10 @@ def known():
             finally:
                 _ready["busy"] = False
         threading.Thread(target=ask, daemon=True).start()
-    return v or {"ok": None, "model": "", "why": "", "have": False}
+    if v is None:                                 # not asked yet: ChatGPT being here is enough
+        import ss_gpt as G                        # to offer it (pressing it checks the rest)
+        v = {"ok": None, "model": "", "why": "", "have": bool(G.find())}
+    return v
 
 
 def forget():
@@ -188,7 +192,7 @@ def _places(st, folder):
     """Everything in the mix as the mixer takes it: the storyteller's own clips at their
     levels, and each kept sound from its file as it is now."""
     places = [dict(c, gain_db=c["gain_db"] + c.get("level_db", 0)) for c in st["clips"]]
-    for c in kept(st):
+    for c in [] if st.get("on_timeline") else kept(st):      # (those are clips already)
         raw = folder / f"{c['id']}.f32"
         M.write_raw(raw, S.load48(c["file"]))
         places.append({"raw": str(raw), "start": c["place_at"], "gain_db": 0.0})
@@ -261,6 +265,8 @@ def _prompt(st, a, b, sounds, beds, stills):
     kind = {"cartoon": "a cartoon with no narration", "music video": "a music video"}.get(
         st.get("movie_type", ""), "a narrated children's story")
     lines = [l for l in st.get("lines") or [] if l["e"] > a and l["s"] < b]
+    voiced = bool(lines) or any(c["start"] < b and c["end"] > a for c in st.get("clips") or []
+                                if (c.get("tag") or "").startswith("dialog"))
     p = [f"You are the sound mixer checking the mix of {kind} for a wholesome family channel. "
          f"The sound file is {L:.0f} seconds of the finished mix. Judge it by ear, the way a "
          "viewer hears it on a phone or a TV. Times are seconds from the start of this piece. "
@@ -275,6 +281,8 @@ def _prompt(st, a, b, sounds, beds, stills):
         p += ["What is spoken (as a program heard it, so a word may be wrong):"]
         p += [f"  {max(0.0, l['s'] - a):.1f}: {l['text']}" for l in lines]
         p += [""]
+    elif voiced:
+        p += ["People speak in this piece (their words aren't listed here).", ""]
     if sounds:
         p += ["Sound effects placed in this piece (id, when, what it should be):"]
         for c in sounds:
@@ -291,11 +299,11 @@ def _prompt(st, a, b, sounds, beds, stills):
           "For every sound effect on the list (use its id, each id once) say whether you hear "
           "it clearly, faintly or not at all, and whether its loudness is right for this kind "
           "of video: " + ("the spoken words must stay easy to follow, and the sounds should "
-                          "still be heard and enjoyed. " if lines else
+                          "still be heard and enjoyed. " if voiced else
                           "the sounds should be heard and enjoyed without being harsh. ") +
           "A sound that is hidden behind the music or a voice counts as not heard. Then judge "
           "the music and the background the same way" +
-          (", and say whether the spoken words are always clear." if lines else
+          (", and say whether the spoken words are always clear." if voiced else
            ". Nothing is spoken in this piece: set narration to always clear."),
           "You cannot judge exact timing against the picture, so don't try: leave move_to at "
           "-1 unless a sound marked (movable) clearly lands on top of a spoken line or away "
@@ -338,8 +346,8 @@ def listen(st, settings=None, progress=None, cancel=None):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def _listen(st, ok, folder, progress, cancel):
-    import storysound as E
+def _ears(st, ok, folder, progress, cancel):
+    """Plays the mix to the model piece by piece: (pieces heard, number of pieces, failed)."""
     if progress:
         progress(0.02, "Getting the mix ready to listen to…")
     wins = windows(st)
@@ -386,6 +394,12 @@ def _listen(st, ok, folder, progress, cancel):
         raise StoryError(failed[0][1] if failed else "ChatGPT couldn't listen this time. "
                          "Please try again.")
     pieces.sort(key=lambda p: p["a"])
+    return pieces, wins, failed
+
+
+def _listen(st, ok, folder, progress, cancel):
+    import storysound as E
+    pieces, wins, failed = _ears(st, ok, folder, progress, cancel)
     changes, notes = suggest(st, pieces)
     st["listen"] = {"at": time.time(), "model": ok["model"],
                     "pieces": pieces, "changes": changes, "notes": notes,
@@ -396,6 +410,144 @@ def _listen(st, ok, folder, progress, cancel):
         "changes suggested;", len(notes), "notes")
     E.save(st)
     return st["listen"]
+
+
+def _timeline_sounds(st):
+    """The effects and backgrounds already on the timeline, as the listening list wants them."""
+    import storysound as E
+    import ss_mix
+    out = []
+    for i, c in enumerate(st["clips"]):
+        if not c.get("id") or (c.get("tag") or "").startswith("dialog") or c["tag"] == "music":
+            continue
+        video = Path(c["file"]).suffix.lower() not in ss_mix.AUDIO_ONLY
+        what = E.sound_name(c["file"])
+        words = re.findall(r"[^\W\d_]{3,}", what)
+        long = c["end"] - c["start"]
+        if long < 0.2 or M.raw_loudness(c["raw"]) + c["gain_db"] + c.get("level_db", 0) < -65:
+            continue
+        name = Path(c["file"]).stem
+        bed = " - Shot " not in name and long >= 4.0 and (
+            ss_mix.is_storysound_sound(c["file"]) or long >= 8.0 or
+            any(w in name.lower() for w in ss_mix.BG_WORDS))
+        out.append({"id": f"c{i:03d}", "clip": c["id"], "keep": True, "place_at": c["start"],
+                    "file": c.get("processed") or c["file"], "end": c["end"],
+                    "start": c["start"], "length": long,
+                    "what": "The video clip's own sound" if video else what,
+                    # a clip's own hiss, or a name that says nothing: "not heard" means little
+                    "no_up": video or len(words) < 2,
+                    "kind": "ambience" if bed else "shot"})
+    return out
+
+
+def fix_levels(st, seq, progress=None, cancel=None):
+    """Part of "Fix the audio", every time: ChatGPT's hearing model listens to the balanced
+    mix, and the changes it is sure of are made with the clips' Audio Gain in the project copy
+    (the storyteller asked for the levels to be fixed, so there is nothing to tick; every
+    change is in the notes). Returns lines for the notes. When it can't listen, the measured
+    levels stand and the notes say so."""
+    import ss_premiere as P
+    import storysound as E
+    place = lambda c: (c["track"], round(c["start"], 2))
+    gains = st.setdefault("gain_changes" if st.get("volume_only") else "listen_gain", {})
+    before = {(t, s): db for t, s, db in st.get("listened") or []}
+    for c in st["clips"]:                        # cleaning started again from the first file:
+        db = before.get(place(c))                # put back what an earlier listening chose
+        if db and not st.get("volume_only") and c.get("id") in (st.get("reset_items") or {}):
+            c["level_db"] = round(float(c.get("level_db", 0.0)) + db, 1)
+            gains[c["id"]] = round(float(gains.get(c["id"], 0.0)) + db, 1)
+    E._remember_levels(st, before)
+    ok = ready(fresh=True)
+    if not ok["ok"]:
+        return ["ChatGPT did not listen this time, so the levels are set by measuring only. "
+                + ok["why"]]
+    talk = any((c.get("tag") or "").startswith("dialog") for c in st["clips"])
+    sounds, clips = _timeline_sounds(st), []
+    songs = {}                                   # one opinion per song, however it is cut up:
+    for c in st["clips"]:                        # no jump in volume where two pieces meet
+        if c.get("tag") == "music" and c.get("id"):
+            key = "song " + E.sound_name(c["file"]).lower()
+            songs.setdefault(key, []).append(c)
+            c = dict(c, id=key)
+        clips.append(c)
+    covered = sum(c["end"] - c["start"] for cs in songs.values() for c in cs)
+    song = not talk and not st.get("cartoon") and covered > 0.6 * st["duration"] and \
+        len(sounds) < 4 * st["duration"] / 60.0
+    q = dict(st, cues=sounds, clips=clips, on_timeline=True, only_shots=None, listen_gain={},
+             song_video=song, movie_type="" if talk else "music video" if song else "cartoon",
+             lines=st.get("lines") if not st.get("volume_only") else [],
+             shots=[{"start": a, "end": b, "name": (it or {}).get("name", "black")}
+                    for a, b, it in P.picture_segments(seq)])
+    folder = Path(st["work"]) / "listen"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        pieces, wins, failed = _ears(q, ok, folder, progress, cancel)
+        changes, notes = suggest(q, pieces)
+    except StoryError as ex:
+        if str(ex) == "Stopped.":
+            raise
+        return [f"ChatGPT couldn't listen this time ({ex}) The levels are set by measuring "
+                "only."]
+    except Exception:
+        log_error("fix the audio: listening")
+        return ["ChatGPT couldn't listen this time, so the levels are set by measuring only."]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    cue = {c["id"]: c for c in q["cues"]}
+    judged = dict(before)                        # every clip that was heard, changed or not
+    ids = {cue[i]["clip"] for p in pieces for i in [*p["ids"], *p["beds"]] if i in cue}
+    for c in st["clips"]:
+        if c.get("id") in ids or (c.get("tag") == "music" and
+                                  any(c["start"] < p["b"] and c["end"] > p["a"] for p in pieces)):
+            judged.setdefault(place(c), 0.0)
+    done, rows, left, kept_as = set(), [], [], 0
+    for ch in changes:
+        if ch["type"] == "move":
+            continue
+        if ch["type"] == "sound":
+            one = cue.get(ch.get("cue")) or {}
+            clips = [c for c in st["clips"] if one and c.get("id") == one["clip"]]
+        else:
+            one, clips = {}, songs.get(ch["clip"], [])
+        clips = [c for c in clips if c["id"] not in done]
+        if not clips:
+            continue
+        if any(place(c) in before for c in clips):
+            kept_as += 1                         # running this twice changes nothing
+            continue
+        if ch["db"] > 0 and (one.get("no_up") or (song and ch["type"] == "sound")):
+            if one.get("no_up"):
+                continue
+            ch["on"] = False
+        if not ch["on"]:
+            left.append(f"It thought this was {ch['heard']}, but not surely enough to change it: "
+                        f"{fmt_time(ch['at'])} {ch['what']}")
+            continue
+        for c in clips:                          # (a nested clip can be there several times)
+            c["level_db"] = round(float(c.get("level_db", 0.0)) + ch["db"], 1)
+            judged[place(c)] = ch["db"]
+            if c["id"] not in done:
+                done.add(c["id"])
+                gains[c["id"]] = round(float(gains.get(c["id"], 0.0)) + ch["db"], 1)
+        rows.append(f"{fmt_time(ch['at'])} {ch['what']} ({ch['heard']}): "
+                    f"{'louder' if ch['db'] > 0 else 'quieter'} by {abs(ch['db']):.0f} dB")
+    E._remember_levels(st, judged)
+    log("fix the audio:", ok["model"], "heard", len(pieces), "of", len(wins), "parts;",
+        len(rows), "levels changed")
+    did = (f"changed {len(rows)} level{'s' if len(rows) != 1 else ''}:" if rows else
+           "changed no levels." if left or kept_as else "found no levels that need changing.")
+    out = [f"{ok['model']} listened to the whole mix and {did}"]
+    if failed:
+        out[0] = (f"{ok['model']} listened to {len(pieces)} of {len(wins)} parts of the mix "
+                  f"(the others couldn't be heard: {failed[0][1]}) and {did}")
+    if kept_as:
+        rows.append(f"It set the levels in this copy before, so {kept_as} more idea"
+                    f"{'s were' if kept_as != 1 else ' was'} left out (running this twice "
+                    "changes nothing). For a fresh listen, open the project from before the "
+                    "“audio fixed” copy.")
+    return out + rows + left[:12] + [f"It also noticed, at {fmt_time(n['at'])}: {n['what']}"
+                         for n in notes[:10]]
 
 
 def _sig(c):
@@ -432,7 +584,9 @@ def suggest(st, pieces):
         for c in st.get("clips") or []:          # "new shots only": her sound stays as it is
             if c.get("tag") == "music" and c.get("id"):
                 music.setdefault(str(c["id"]), []).append(c)
-    spoken = [(l["s"], l["e"]) for l in st.get("lines") or []]
+    spoken = [(l["s"], l["e"]) for l in st.get("lines") or []] or [
+        (c["start"], c["end"]) for c in st.get("clips") or []
+        if (c.get("tag") or "").startswith("dialog")]
     for p in pieces:
         h, a, b = p["heard"], p["a"], p["b"]
         for s in h.get("sounds") or []:

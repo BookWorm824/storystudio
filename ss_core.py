@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import sys
 import traceback
 import zipfile
@@ -209,8 +210,14 @@ def ffprobe():
 
 
 def run(cmd, timeout=None, check=True):
-    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, encoding="utf8",
-                       errors="replace", timeout=timeout, **NOWIN)
+    for wait in (0.3, 1.0, 2.0, 4.0, 0):
+        r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True,
+                           encoding="utf8", errors="replace", timeout=timeout, **NOWIN)
+        # Windows (OneDrive, a virus scan, Premiere) can refuse a file for a moment: a voice
+        # clip skipped for that would keep its raw volume
+        if r.returncode == 0 or not wait or "Permission denied" not in (r.stderr or ""):
+            break
+        time.sleep(wait)
     if check and r.returncode != 0:
         log("command failed:", cmd, "\n", (r.stderr or "")[-2000:])
         raise StoryError("A video step didn't work. Details were saved to the log.")

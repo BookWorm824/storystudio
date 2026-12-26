@@ -33,6 +33,9 @@ def _atempo(speed):
     return ",".join(parts)
 
 
+REFUSED = set()              # files Windows wouldn't open in this run (in use, or syncing)
+
+
 def decode_raw(src, out_raw, start=0.0, length=None, speed=1.0, channels=2, rate=SR):
     """Decode [start, start+length*speed] of src to float32 interleaved raw. Returns frames."""
     cmd = [ffmpeg(), "-y", "-v", "error"]
@@ -49,6 +52,8 @@ def decode_raw(src, out_raw, start=0.0, length=None, speed=1.0, channels=2, rate
     r = run(cmd, check=False)
     if r.returncode != 0 or not Path(out_raw).exists():
         log("decode failed", src, r.stderr[-800:])
+        if "Permission denied" in (r.stderr or "") or "No such file" in (r.stderr or ""):
+            REFUSED.add(str(src))
         Path(out_raw).write_bytes(b"")
         return 0
     return Path(out_raw).stat().st_size // (4 * channels)
@@ -219,6 +224,7 @@ def build_stems(seq, work, progress=None):
     work = Path(work) / "audio_clips"
     work.mkdir(parents=True, exist_ok=True)
     _, audio = P.flatten(seq)
+    REFUSED.clear()
     clips = []
     cache = {}
     for i, it in enumerate(audio):

@@ -750,9 +750,10 @@ def api(name, a):
         st, s = S.st, choices(a)
         fresh_copy(st)
         e = E.estimate(st, s, n_cues=0)
+        import ss_listen                         # the hearing model listens every time
         return {"job": run_job("Fixing the audio",
                                lambda p, c, ph: E.fix_audio(st, s, p, c), "done",
-                               [e["prepare"] + e["finish"] + 60])}
+                               [e["prepare"] + e["finish"] + 60 + 60 * ss_listen.minutes(st)])}
     if name == "pick_lyrics":
         f = native_pick("Choose the lyrics", [("Lyrics", "*.txt *.docx *.md *.rtf *.pdf *.srt "
                                                           "*.lrc *.vtt"),

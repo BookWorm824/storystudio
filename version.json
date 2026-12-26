@@ -1,5 +1,5 @@
 {
-  "version": "1.37.0",
+  "version": "1.38.0",
   "files": [
     "StoryStudio.pyw",
     "storysound.py",
@@ -41,5 +41,5 @@
     "ss_youtube.py",
     "ss_listen.py"
   ],
-  "notes": "New on the sounds page: “Have ChatGPT listen to the mix”. ChatGPT's new model that can hear (GPT-6.3 Astra) listens to your whole movie and lists the sounds it couldn't hear, the ones that are too loud, and whether the music and background sit right under the narration. You tick what you want and press one button. It needs ChatGPT signed in."
+  "notes": "Fix the audio: ChatGPT's hearing model (GPT-6.3 Astra) now always listens to the whole mix and evens out what is too loud or can't be heard, in the copy only, with every change listed. The music no longer jumps up and down by itself when “Also clean up voices and dip the music” is on. Made sounds that end in a loud pop or are mostly deep rumble are tidied. The “Listen to the mix” button on the sounds page was hidden by mistake; it is now at the top."
 }

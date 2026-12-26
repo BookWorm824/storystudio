@@ -518,6 +518,7 @@ def volume_only(st, seq, progress=None, cancel=None, lo=0.2, hi=0.45):
     talk = any(ss_mix.role_of([c]) == "dialog" or c["tag"].startswith("dialog") for c in clips)
     music_to = ss_mix.CARTOON_MUSIC if st.get("cartoon") or not talk else ss_mix.MUSIC_ALONE
     changes, rows = {}, []
+    heard = {(t, s): db for t, s, db in st.get("listened") or []}
     for c in clips:
         c["level_db"] = 0.0
         if not c.get("id") or ss_mix.is_storysound_sound(c["file"]):
@@ -532,6 +533,7 @@ def volume_only(st, seq, progress=None, cancel=None, lo=0.2, hi=0.45):
         loud = M.raw_loudness(c["raw"]) + c["gain_db"]
         if loud < -60:
             continue
+        target += heard.get((c["track"], round(c["start"], 2)), 0.0)   # what listening chose stays
         d = max(-12.0, min(12.0, target - loud))
         if abs(d) < 1.5:                       # close enough: leave it alone
             continue
@@ -544,9 +546,21 @@ def volume_only(st, seq, progress=None, cancel=None, lo=0.2, hi=0.45):
     st["clips"] = clips
     st["gain_changes"] = changes
     st["audio_map"], st["reset_items"], st["clip_files"] = {}, {}, {}
-    st["levels"] = (["Only volumes were changed, with each clip's Audio Gain (in Premiere: "
+    st["levels"] = (["Your clips only had their volume changed, with Audio Gain (in Premiere: "
                      "right-click the clip > Audio Gain). Your effects and files are as they were."]
                     + (rows or ["Everything was already at a good volume: nothing needed changing."]))
+    if talk:                                   # one gain per clip can't even out a song that
+        swing = 0.0                            # is soft and loud by itself: say what can
+        for c in clips:
+            if c.get("tag") == "music" and c["end"] - c["start"] > 15:
+                v = M.raw_view(c["raw"])[:S.SR * 180]
+                _, g = ss_mix.ride(np.asarray(v), S.SR, M.loudness(np.asarray(v)))
+                swing = max(swing, float(np.percentile(g, 95) - np.percentile(g, 5)))
+        if swing > 6:
+            st["levels"].append(f"Your music gets louder and softer by itself (about {swing:.0f} "
+                                "dB), and one volume per clip can't even that out. To fix it, "
+                                "run this again with “Also clean up voices and dip the music” "
+                                "switched on.")
     if cancel and cancel():
         raise StoryError("Stopped.")
     return st
@@ -1583,7 +1597,9 @@ def _shape(st, c, sounds, motion, mfps):
         a = S.load48(c["_jobs"][0]["out"])
         n = int(round(length * S.SR))
         a = a[:n] if len(a) >= n else np.concatenate([a, np.zeros((n - len(a), 2), np.float32)])
-        a = S.fades(a, 0.004, 0.012)             # no click at the cuts; timing untouched
+        # starts on the cut; lets go over the last moment (rain or birds that stop dead on a
+        # cut were heard as the sound jumping)
+        a = S.fades(a, 0.004, min(0.35, length / 5))
         place = c["start"]
     elif c["source"] in ("pc", "fal") and c.get("_jobs"):
         bed = c["kind"] in BEDS
@@ -1634,6 +1650,13 @@ def _shape(st, c, sounds, motion, mfps):
     else:
         c["file"] = ""
         return
+    if c["source"] in ("pc", "fal"):         # faults in the made sound, before its level is set
+        if c["kind"] == "shot" and not c.get("no_picture"):
+            a, popped = S.cut_end_pop(a)
+            if popped:
+                log("cut a pop off the end of", c["id"], c["what"])
+        if c["kind"] != "music":
+            a = S.drop_rumble(a, 70.0 if c["kind"] in BEDS else 40.0)
     if c["kind"] in BEDS:
         import ss_mix
         a = _duck(a, place, ss_mix.merge_regions(st.get("speech", []), gap=ss_mix.HOLD_GAP),
@@ -1684,6 +1707,122 @@ def _duck(a, place, speech, dip_db=-5.0, ramp=0.35):
 # ---------------------------------------------------------------------------
 # 4. finish: mix, preview movie, Premiere project copy, sound list
 # ---------------------------------------------------------------------------
+def _listened_before(st, seq):
+    """Is this timeline a copy whose levels ChatGPT already set (also when it was saved under
+    another name in Premiere)? Then {(track, start): dB it changed that clip by} for every clip
+    it judged, so running "Fix the audio" on it again doesn't change them a second time."""
+    _, audio = P.flatten(seq)
+    now, count = {}, {}
+    for a in sorted((a for a in audio if a.get("file")), key=lambda a: (a["start"], a["track"])):
+        k = (Path(a["file"]).name.lower(), round(a["src_in"], 1))
+        count[k] = count.get(k, 0) + 1
+        now[k + (count[k],)] = a
+    best = {}
+    for sf in WORK.glob("*/state.json"):
+        try:
+            prev = json.loads(sf.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        recs = prev.get("heard_levels") or []
+        moved = [r for r in recs if r["db"]]
+        if prev.get("seq_uid") != st["seq_uid"] or not moved:
+            continue
+        same = [r for r in moved if tuple(r["key"]) in now and
+                abs(now[tuple(r["key"])]["gain_db"] - r["gain"]) < 0.3]
+        if len(same) >= 0.7 * len(moved) and len(recs) > len(best):
+            best = {(now[k]["track"], round(now[k]["start"], 2)): r["db"]
+                    for r in recs for k in [tuple(r["key"])] if k in now}
+    return best
+
+
+def _remember_levels(st, judged):
+    """Notes down the levels as the copy has them. judged: {(track, start): dB by listening}."""
+    count, out = {}, []
+    for c in sorted(st["clips"], key=lambda c: (c["start"], c["track"])):
+        k = (Path(c.get("processed") or c["file"]).name.lower(), round(c["src_in"], 1))
+        count[k] = count.get(k, 0) + 1
+        at = (c["track"], round(c["start"], 2))
+        if at in judged:
+            out.append({"key": [*k, count[k]], "db": round(judged[at], 1),
+                        "gain": round(c["gain_db"] + c.get("level_db", 0.0), 2)})
+    st["heard_levels"] = out
+
+
+def tidy_made(st, remap, progress=None):
+    """Sounds StoryStudio made before may end in a pop or be mostly deep rumble. Each such
+    sound gets a tidied copy beside it (the first file is never changed), at the loudness it
+    was meant to have, and the project copy uses that. Adds to remap {file: tidied copy},
+    makes st["clips"] play the new files, and returns the names of the tidied sounds."""
+    import ss_mix
+    names, seen = [], {}
+    clips = st["clips"]
+    for i, c in enumerate(clips):
+        old, f = c["file"], c.get("processed") or c["file"]    # (an old re-levelled copy goes
+        if not ss_mix.is_storysound_sound(f):
+            continue
+        if progress:
+            progress(i / max(1, len(clips)), "Checking the made sounds for pops and rumble…")
+        if f not in seen:
+            seen[f] = remap.get(old, "") or remap.get(f, "")   # back to the sound as made)
+            if not seen[f]:
+                try:
+                    seen[f] = _tidied(f)
+                except Exception:
+                    log_error("tidy " + f)
+                if seen[f]:
+                    names.append(f"{fmt_time(c['start'])} {sound_name(f)}")
+        new = seen[f]
+        if new:
+            remap[old] = new
+            raw = Path(c["raw"]).with_name(f"{Path(c['raw']).stem}_{i}t.f32")
+            frames = M.decode_raw(new, raw, c.get("src_in", 0.0), c["end"] - c["start"],
+                                  c.get("speed", 1.0))
+            if frames:
+                c.update(raw=str(raw), frames=frames, processed=new)
+    return names
+
+
+def _tidied(f):
+    """The tidied copy of one made sound, "" when it needs none."""
+    src = Path(f)
+    out = src.with_name(f"{src.stem} (tidied){src.suffix}")
+    if src.stem.endswith("(tidied)"):
+        return ""
+    a = S.load48(f)
+    if not len(a):
+        return ""
+    b, popped = S.cut_end_pop(a) if re.search(r"\bShot \d", src.stem) else (a, False)
+    rumble = S.rumbles(b)
+    if not popped and not rumble:
+        return ""
+    if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+        return str(out)                          # made by an earlier run
+    if rumble:
+        b = S.drop_rumble(b, 70.0)
+    was, now = ((S.momentary_max(a), S.momentary_max(b)) if popped else
+                (M.loudness(a), M.loudness(b)))
+    if now > -69:                                # back to the level it was meant to have
+        g = max(-6.0, min(14.0 if popped else 6.0, was - now))
+        peak = float(np.abs(b).max()) or 1.0
+        b = b * 10 ** (min(g, 20 * math.log10(0.89 / peak)) / 20)
+    b = b.astype(np.float32)
+    if out.suffix.lower() == ".wav":
+        S.write_wav(b, out)
+    else:                                        # the same kind of file, as Premiere expects
+        tmp = out.with_suffix(".tmp.wav")
+        S.write_wav(b, tmp)
+        run([ffmpeg(), "-y", "-v", "error", "-i", str(tmp), "-b:a", "320k", str(out)])
+        tmp.unlink(missing_ok=True)
+    return str(out)
+
+
+def sound_name(f):
+    """"c064 - Shot 3-50.9- Distant children playing.wav" -> "Distant children playing"."""
+    n = re.sub(r" \((StoryStudio|StorySound|tidied)[^)]*\)", "", Path(f).stem)
+    n = re.sub(r"^c\d+\w* - ", "", n)
+    return re.sub(r"^Shot [\d.-]+- ", "", n).strip() or Path(f).stem
+
+
 def fix_audio(st, settings, progress=None, cancel=None):
     """"Fix the audio only": no new sound effects. Cleans and balances the narration,
     music and the sound effects already on the timeline, removes doubled-up Premiere
@@ -1703,16 +1842,26 @@ def fix_audio(st, settings, progress=None, cancel=None):
             progress, 0.01 + 0.14 * f, "Getting the picture ready for the preview…"))
     if cancel and cancel():
         raise StoryError("Stopped.")
+    st["listened"] = [[*k, db] for k, db in _listened_before(st, seq).items()]
     redone, remap = [], {}
     if settings.get("fix_recheck"):          # only when she ticks it (it may spend Fal credit)
         redone, remap = double_check(st, seq, settings,
                                      lambda f, m: _say(progress, 0.15 + 0.2 * f, m), cancel)
     if settings.get("fix_clean"):            # cleaned copies of her audio, music dipped
         st.pop("volume_only", None)
-        balance_audio(st, seq, progress, cancel, lo=0.35, hi=0.75)
+        balance_audio(st, seq, progress, cancel, lo=0.35, hi=0.62)
     else:                                    # just the volumes, with Audio Gain
         st["volume_only"] = True
-        volume_only(st, seq, progress, cancel, lo=0.35, hi=0.75)
+        volume_only(st, seq, progress, cancel, lo=0.35, hi=0.62)
+    tidied = tidy_made(st, remap, lambda f, m: _say(progress, 0.62 + 0.04 * f, m))
+    if tidied:
+        st["levels"].append(
+            f"{len(tidied)} made sound{'s' if len(tidied) != 1 else ''} had a pop at the end or "
+            "deep rumble; the copy uses a tidied version (your first files are unchanged): "
+            + "; ".join(tidied[:12]) + ("…" if len(tidied) > 12 else ""))
+    import ss_listen                         # always: ChatGPT's hearing model has the last say
+    st["levels"] += ss_listen.fix_levels(
+        st, seq, lambda f, m: _say(progress, 0.66 + 0.2 * f, m), cancel)
     if remap:                                # the copy plays the remade sounds (new files)
         st["audio_map"] = dict(st.get("audio_map") or {}, **remap)
     if redone:
@@ -1720,9 +1869,15 @@ def fix_audio(st, settings, progress=None, cancel=None):
                         "(each is a new file; your other projects keep the old one): "
                         + "; ".join(redone[:8]) + ("…" if len(redone) > 8 else "")] + \
             st["levels"]
+    if M.REFUSED:
+        names = sorted({Path(f).name for f in M.REFUSED})
+        st["levels"].insert(0, f"{len(names)} file{'s' if len(names) != 1 else ''} couldn't be "
+                               "opened, so the volume there wasn't checked: " +
+                            "; ".join(names[:5]) + ("…" if len(names) > 5 else "") +
+                            ". Close other programs that may be using them and run this again.")
     st["stage"] = "balanced"
     save(st)
-    out = finish(st, settings, lambda f, m: _say(progress, 0.75 + 0.25 * f, m), cancel,
+    out = finish(st, settings, lambda f, m: _say(progress, 0.86 + 0.14 * f, m), cancel,
                  label="audio fixed")
     return out
 
