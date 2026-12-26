@@ -231,7 +231,8 @@ def project_view():
              st.get("previous", {}).get("stage") in ("karaoke", "feedback", "planned")),
             "previous_feedback": bool(st.get("previous", {}).get("feedback")),
             "previous_audit": bool(st.get("previous", {}).get("audit")),
-            "with_sound": has_sounds(st), "previous_karaoke": had_karaoke(st)}
+            "with_sound": has_sounds(st), "previous_karaoke": had_karaoke(st),
+            "cut_off": cut_off_view(st)}
 
 
 def had_karaoke(st):
@@ -383,7 +384,7 @@ def review_view():
             "can_voice": bool(st.get("cartoon") or st.get("movie_type") == "cartoon"),
             "fal_out": bool(st.get("fal_out")),
             "voices": sum(1 for c in st.get("cues", []) if c["kind"] == "voice"),
-            "listen": listen_view(st), "astra": astra_view(st),
+            "listen": listen_view(st), "astra": astra_view(st), "cut_off": cut_off_view(st),
             "cues": [cue_view(c) for c in st.get("cues", [])]}
 
 
@@ -395,6 +396,148 @@ def listen_view(st):
     except Exception:
         log_error("listen view")
         return None
+
+
+# --- a run that a crash or a power cut stopped -------------------------------------
+def _making_note():
+    return core.APP_DATA / "making.json"
+
+
+def note_making(st, whole=False):
+    """Written while sounds are being made and gone when the job ends: still there at the next
+    start, it means the job was cut off."""
+    import ss_safe
+    try:
+        ss_safe.write_text(_making_note(), json.dumps({
+            "project": st.get("project", ""), "seq_uid": st.get("seq_uid", ""),
+            "seq_name": st.get("seq_name", ""), "work": st["work"], "whole": whole,
+            "at": time.time()}))
+    except (OSError, KeyError):
+        log_error("note about the sounds job")
+
+
+def forget_making():
+    try:
+        _making_note().unlink()
+    except OSError:
+        pass
+
+
+def safe_job(st, work, whole=False):
+    """work, with a note on the disk for as long as it runs."""
+    def go(*args):
+        note_making(st, whole)
+        try:
+            return work(*args)
+        finally:
+            if not st.get("making"):             # (still there: it can be carried on)
+                forget_making()
+    return go
+
+
+def cut_off_view(st=None):
+    """What can be carried on: for the open project (st), or for the last job on this computer
+    that was cut off. None when there is nothing."""
+    import storysound as E
+    if S.job is not None and not S.job.done:
+        return None
+    try:
+        note = json.loads(_making_note().read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        note = {}
+    if not st and note.get("later"):             # "Not now": only its own project offers it
+        return None
+    work = st["work"] if st else note.get("work")
+    if not work or not os.path.isdir(work):
+        return None
+    if note.get("work") != work:
+        note = {}
+    cut = E.cut_off(work)
+    if not cut and note.get("whole"):            # the sounds are made; the levels and the
+        try:                                     # Premiere copy were still to come
+            prev = E.load(work, "cues")
+            n = sum(1 for c in prev.get("cues") or [] if c.get("file"))
+            if n and prev.get("stage") == "sounds":
+                cut = {"made": n, "total": n, "at": note.get("at"), "all": True}
+        except (OSError, ValueError):
+            pass
+    if not cut:
+        if note and not st:
+            forget_making()
+        return None
+    proj = (st or note).get("project") or ""
+    return {"name": Path(proj).stem, "made": cut["made"], "total": cut["total"],
+            "all_made": bool(cut["total"]) and cut["made"] >= cut["total"],
+            "here": bool(st)}
+
+
+def rest_of_run(st, s, progress, cancel, phase):
+    """After the sounds are made: Astra hears it all together and sets the levels, and then,
+    when "Go straight to my movie" is on, the Premiere copy is made."""
+    import storysound as E
+    if (st.get("listen") or {}).get("auto") is None:
+        E.astra_mix(st, s, progress, cancel)
+    A = st.get("astra") or {}                    # only when Astra really checked them
+    if s.get("straight", True) and A.get("checked") and not A.get("why") and \
+            not st.get("fal_out") and any(c.get("keep") and c.get("file") for c in st["cues"]):
+        phase(3)                                 # no stop on the way: into the Premiere copy
+        E.finish(st, s, progress, cancel)
+        S.job.then = "done"
+
+
+def carry_on(here=False):
+    """Picks up the run that was cut off: what was made is used, the rest is made."""
+    import storysound as E
+    import ss_listen
+    if S.job and not S.job.done:
+        raise StoryError("StoryStudio is already working on something.")
+    try:
+        note = json.loads(_making_note().read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        note = {}
+    work = S.st["work"] if here and S.st else note.get("work")
+    if not work or not Path(work, "state.json").exists():
+        raise StoryError("There is nothing to carry on with.")
+    st = E.load(work, "cues")
+    making, s = st.get("making"), choices()
+    if making and making.get("fal") and not E.uses_fal(dict(s, **(making.get("choices") or {}))):
+        raise StoryError("These sounds were being made with Fal, and its key isn't in Settings "
+                         "now. Add it there (the gear at the top), then press “Carry on”.")
+    if not making and note.get("work") != work:
+        raise StoryError("There is nothing to carry on with.")
+    if making:
+        s.update(making.get("choices") or {})
+    whole = making.get("ids") is None if making else True
+    if not (S.st and S.st.get("work") == work):  # from the start page: open its project too
+        if not os.path.exists(st["project"]):
+            raise StoryError("The project isn't where it was: " + st["project"] + ". Put it "
+                             "back there, then press “Carry on”.")
+        S.st = E.open_project(st["project"], st["seq_uid"])
+        S.st["thumb"] = make_thumb(S.st)
+    st["story"] = S.st.get("story") or st.get("story")
+    st["thumb"] = S.st.get("thumb")
+    view = project_view()
+    view["cut_off"] = None
+    cut = E.cut_off(work) or {"made": 0, "total": 0}
+    S.st = st
+
+    def go(progress, cancel, phase):
+        phase(1)
+        if making:
+            if not st.get("picture") or not Path(st["picture"]).exists():
+                progress(0.0, "Building the preview of your movie again…")
+                import ss_media as M
+                st["picture"] = M.build_picture(E._sequence(st), Path(st["work"]), lambda f: None)
+            E.make_sounds(st, s, progress, cancel, resume=True)
+        if whole:
+            phase(2)
+            rest_of_run(st, s, progress, cancel, phase)
+    left = max(0, cut["total"] - cut["made"])
+    secs = (E.estimate(st, s, n_cues=left)["sounds"] if left else 20) if making else 1
+    return {"project": view, "job": run_job(
+        "Carrying on with your sounds", safe_job(st, go, whole), "review",
+        [1, secs + (astra_time(st) if making else 0), 60 * ss_listen.minutes(st),
+         E.estimate(st, s, n_cues=0)["finish"]])}
 
 
 def astra_time(st):
@@ -619,7 +762,7 @@ def api(name, a):
                 "has_fal_key": bool(S.settings.get("fal_key")),
                 "recent": [{"path": p, "name": Path(p).stem, "folder": Path(p).parent.name}
                            for p in S.settings.get("recent", []) if os.path.exists(p)],
-                "project": project_view(), "ai": ai_view(), "needs": missing_tools(),
+                "project": project_view(), "cut_off": cut_off_view(), "ai": ai_view(), "needs": missing_tools(),
                 "shotlists": shot_lists(),
                 "job": S.job.view() if S.job and not S.job.done else None}
     if name == "setup_tools":
@@ -767,16 +910,12 @@ def api(name, a):
             phase(0)
             E.analyze(st, s, progress, cancel)
             phase(1, E.estimate(st, s, n_cues=len(st["cues"]))["sounds"] + astra_time(st))
-            E.make_sounds(st, s, progress, cancel)
-            phase(2)                             # Astra hears it all together: the levels
-            E.astra_mix(st, s, progress, cancel)
-            A = st.get("astra") or {}            # only when Astra really checked them
-            if s.get("straight", True) and A.get("checked") and not A.get("why") and \
-                    not st.get("fal_out") and any(
-                    c.get("keep") and c.get("file") for c in st["cues"]):
-                phase(3)                         # no stop on the way: into the Premiere copy
-                E.finish(st, s, progress, cancel)
-                S.job.then = "done"
+
+            def rest():
+                E.make_sounds(st, s, progress, cancel)
+                phase(2)                         # Astra hears it all together: the levels
+                rest_of_run(st, s, progress, cancel, phase)
+            safe_job(st, rest, True)()
         import ss_listen
         return {"job": run_job("Finding sounds for your movie", work, "review",
                                [est["prepare"] + est["plan"], est["sounds"] + astra_time(st),
@@ -1458,7 +1597,8 @@ def api(name, a):
             s = choices()
             sec = E.estimate(st, s, n_cues=1)["sounds"]
             return {"job": run_job("Making a new version of that sound",
-                                   lambda p, cc, ph: E.make_sounds(st, s, p, cc, ids=[c["id"]]),
+                                   safe_job(st, lambda p, cc, ph: E.make_sounds(
+                                       st, s, p, cc, ids=[c["id"]])),
                                    "review", [sec])}
         E.save(st)
         return {"cue": cue_view(c)}
@@ -1466,7 +1606,8 @@ def api(name, a):
         import ss_listen as L
         st, s = S.st, choices()
         return {"job": run_job("Astra is checking your sounds",
-                               lambda p, c, ph: E.astra_later(st, s, p, c), "review",
+                               safe_job(st, lambda p, c, ph: E.astra_later(st, s, p, c)),
+                               "review",
                                [30 + 5 * len(E.unheard(st)) + 60 * L.minutes(st)])}
     if name == "start_listen":                   # ChatGPT's hearing model listens to the mix
         import ss_listen as L
@@ -1480,6 +1621,9 @@ def api(name, a):
         return {"review": review_view(), "changed": n}
     if name == "free_sounds":
         st, s = S.st, choices()
+        if st.get("making"):
+            raise StoryError("The sounds from the run that was cut off come first: press “Carry "
+                             "on”. Any that are still missing after that can be free ones.")
         n = sum(1 for c in st["cues"] if c.get("keep", True) and not c.get("file"))
         return {"job": run_job("Getting free sound effects",
                                lambda p, c, ph: E.make_free(st, s, p, c), "review",
@@ -1488,14 +1632,27 @@ def api(name, a):
         st, s = S.st, choices()
         n = len(st.get("shots") or [])
         return {"job": run_job("Adding the characters' own sounds",
-                               lambda p, c, ph: E.add_voices(st, s, p, c), "review",
+                               safe_job(st, lambda p, c, ph: E.add_voices(st, s, p, c)),
+                               "review",
                                [150 + 9 * n])}
+    if name == "carry_on":
+        return carry_on(bool(a.get("here")))
+    if name == "cut_off_later":                  # "Not now": its project still offers it
+        import ss_safe
+        try:
+            note = json.loads(_making_note().read_text(encoding="utf8"))
+            ss_safe.write_text(_making_note(), json.dumps(dict(note, later=True)))
+        except (OSError, ValueError):
+            pass
+        return {"ok": True}
     if name == "make_missing":
+        if S.st.get("making"):                   # a run that was cut off: that is what's missing
+            return carry_on(True)
         st, s = S.st, choices()
         ids = [c["id"] for c in st["cues"] if not c.get("file")]
         sec = E.estimate(st, s, n_cues=len(ids))["sounds"]
         return {"job": run_job("Making the missing sounds",
-                               lambda p, c, ph: E.make_sounds(st, s, p, c, ids=ids),
+                               safe_job(st, lambda p, c, ph: E.make_sounds(st, s, p, c, ids=ids)),
                                "review", [sec])}
     if name == "finish":
         st, s = S.st, choices()

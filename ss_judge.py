@@ -144,7 +144,7 @@ def _group(k, group, picture, folder):
     return out
 
 
-def judge(items, picture, folder, progress=None, cancel=None, batch=BATCH):
+def judge(items, picture, folder, progress=None, cancel=None, batch=BATCH, each=None):
     """items: [{id, what, start, end, bed, takes: [files]}]. Returns ({id: verdict}, why some
     couldn't be judged or ""). A sound that couldn't be judged is simply not in the answer."""
     folder = Path(folder)
@@ -174,6 +174,8 @@ def judge(items, picture, folder, progress=None, cancel=None, batch=BATCH):
             log_error(f"judge group {k + 1}")
         with lock:
             out.update(got)
+            if each and got:                     # (kept safe as they come in)
+                each(got)
             done[0] += len(groups[k])
             if progress:
                 progress(done[0] / max(1, len(items)),

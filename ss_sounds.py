@@ -110,7 +110,7 @@ def has_nvidia():
         return False
 
 
-def run_local(jobs, progress=None, cancel=None):
+def run_local(jobs, progress=None, cancel=None, each=None):
     """jobs: dicts for ss_mmaudio_worker (video/duration/prompt/out/seed). Returns
     {index: error text} for jobs that failed."""
     if not jobs:
@@ -180,6 +180,8 @@ def run_local(jobs, progress=None, cancel=None):
             elif e in ("done", "error"):
                 i = todo[ev["index"]]
                 status[i] = "done" if e == "done" else ev.get("text", "failed")
+                if e == "done" and each:
+                    each(i, 0.0)
                 if e == "error":
                     log("pc sound failed", ev)
                 if progress:
@@ -253,7 +255,7 @@ def _worker(script, spec_obj, spec_path, on_event, cancel=None):
 SAO_MAX = 47.0
 
 
-def run_sao(jobs, token, progress=None, cancel=None):
+def run_sao(jobs, token, progress=None, cancel=None, each=None):
     """Returns (errors {index: text}, problem text or "") ."""
     if not jobs:
         return {}, ""
@@ -273,6 +275,8 @@ def run_sao(jobs, token, progress=None, cancel=None):
                                               "sounds… (the first time it downloads its files)")
         elif e in ("done", "error"):
             status[ev["index"]] = "done" if e == "done" else ev.get("text", "failed")
+            if e == "done" and each:
+                each(ev["index"], 0.0)
             if progress:
                 progress(len(status) / len(jobs),
                          f"Making background sounds: {len(status)} of {len(jobs)}")

@@ -10,6 +10,10 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Waiting on you
 
+- **Sounds safe from a crash (1.40.0):** press "Update now". There is nothing to switch on. If the
+  computer goes down while sounds are being made, open StoryStudio again and press **Carry on**
+  at the top of the start page. Tell Claude if it ever says something that doesn't match what
+  you had.
 - **ChatGPT credits:** Claude's tests on 2026-12-25 used up the last of your ChatGPT credits.
   Astra can't listen until your ChatGPT plan resets or you add credits in ChatGPT. Until then
   StoryStudio still works: it stops at the list of sounds and says Astra couldn't check them.
@@ -85,10 +89,8 @@ section. (This page is public on GitHub: no keys, emails or names.)
   (the decoded audio of every clip is the biggest part, about 14 GB now), and give a
   "Free up space" button in Settings that shows what can go and how big it is. Never the
   sounds, the settings or anything in a project's folder.
-- A crash or power cut while sounds are being made must not lose them: StoryStudio should pick
-  up the sounds already made (and paid for) when the project is opened again, instead of
-  starting over. Also look at why the computer went down while the best takes were being
-  chosen (the graphics card reported an error there).
+- Find out why the computer went down while the best takes were being chosen (the graphics card
+  reported an error there). For now StoryStudio skips that step when it carries on after a crash.
 - Confirm 1.30.6 (Check for updates) and 1.30.7 (Claude sign-in) work on the second computer,
   once you report back.
 - Point `tests/check_tools.py` at the new test project once you choose one.
@@ -98,6 +100,11 @@ section. (This page is public on GitHub: no keys, emails or names.)
 
 ## Done
 
+- 2026-12-26 (1.40.0): "make it so a crash can't lose my sounds". Every sound is kept safe the
+  moment it is made, and each request to Fal is written down, so a sound Fal was still working on
+  is picked up instead of paid for again. After a crash, a power cut or lost internet the start
+  page and the project show how many sounds are safe, with **Carry on**. A new run started
+  instead puts the old sounds aside and never deletes them.
 - 2026-12-25 (1.39.0): "the sound machine is still clunky", "Astra needs to have the main part in
   the sound effects and sound levels", "if she says a sound effect doesn't sound right then it
   needs removed or rerun". Astra now hears every made sound beside its picture and keeps the

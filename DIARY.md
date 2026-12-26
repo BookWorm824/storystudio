@@ -127,3 +127,11 @@ Claude sessions on other accounts and computers know what happened. Add entries 
 - Independent review found 10 problems (music judged as wrong, Stop losing paid sounds, spending limit skipped, second run differing...): all fixed and tested with stand-ins on safe copies. Form check 51 fine.
 - NOT tested: a whole real run with Astra and Fal, opening the copy in Premiere, tests/check_tools.py (no test project).
 - Next Claude: don't run big Astra tests on the owner's plan; use stand-ins.
+
+## 2026-12-26 09:44 · Nitro (account 6e37) · 1.40.0: a crash can't lose the sounds (v1.40.0) <!-- id:20261226-094459-6e37a352 -->
+- Asked: "make it so a crash can't lose my sounds" (a run of about $25 was cut off by a computer crash on 2026-12-25).
+- New ss_safe.py: each made sound is kept in <work>/made the moment it exists; each Fal request is written down, so its result is fetched and not paid for again; Astra's verdicts are kept too. storysound.make_sounds(resume=True) with st["making"]; ss_server carry_on and making.json; a "Carry on" card on the start page, project page and sounds page.
+- Lost internet: asks Fal again for 90 seconds, then stops with everything kept. A new run instead of Carry on puts the old sounds aside in "made, kept <date>" and never deletes them (no button brings them back yet).
+- After a crash during the PC judge (where the computer went down) that step is skipped. A run made on the PC never switches to paid Fal when carried on.
+- Tested by killing the program at 7 points (making, choosing, Astra, shaping, levels, Premiere copy, remaking one sound), twice in a row, internet off, Stop: paid requests, cost and sounds matched an uninterrupted run. Independent review found 10 gaps, all fixed. Earlier sound, flow and Fix the audio tests pass.
+- NOT tested: a real power cut, real Fal, real Astra, tests/check_tools.py (no test project). Known gap: "Change a sound" on its own (about $0.15) is not covered.

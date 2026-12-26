@@ -1,5 +1,5 @@
 {
-  "version": "1.39.0",
+  "version": "1.40.0",
   "files": [
     "StoryStudio.pyw",
     "storysound.py",
@@ -40,7 +40,8 @@
     "ss_makers.py",
     "ss_youtube.py",
     "ss_listen.py",
-    "ss_judge.py"
+    "ss_judge.py",
+    "ss_safe.py"
   ],
-  "notes": "Astra (ChatGPT's model that can see and hear) now leads the sound effects and the levels. It hears every made sound beside its picture and keeps the better version; a sound that doesn't fit is made again, and switched off if it still doesn't fit; then it sets the levels. “Go straight to my movie” makes the Premiere copy in the same run. Fix the audio takes out StoryStudio's sounds that don't fit, or makes them again if you switch that on. Your own sounds are never touched. Pressing Stop no longer loses sounds that were already made."
+  "notes": "A crash, a power cut or lost internet can't lose your sounds any more. Every sound is kept safe the moment it is made. When you open StoryStudio again it says how many are safe, and “Carry on” makes only the rest, so sounds you already have aren't paid for twice."
 }

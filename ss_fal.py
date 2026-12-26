@@ -10,6 +10,7 @@ Fal runs requests in a queue: a request is sent, its status is asked for until i
 finished, then the result (a link to the sound) is fetched and downloaded. A clip of the
 movie has to be on Fal's own file store before a sound maker can watch it.
 """
+import http.client
 import json
 import re
 import os
@@ -22,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ss_core import NOWIN, StoryError, ffmpeg, log
+from ss_safe import Later
 
 QUEUE = os.environ.get("STORYSTUDIO_FAL_QUEUE", "https://queue.fal.run/")
 REST = os.environ.get("STORYSTUDIO_FAL_REST", "https://rest.fal.ai")
@@ -39,10 +41,26 @@ VIDEO_MAX, TEXT_MAX, SHOT_MAX = 10.0, 22.0, 600.0     # longest sound per reques
 # never in a shot's sound: the narration, voices and music are already in the movie
 SHOT_NEGATIVE = "music, singing, humming, speech, talking, voices, narration, words"
 WORKERS = 4
+PATIENCE = float(os.environ.get("STORYSTUDIO_FAL_PATIENCE", "90"))    # seconds without an answer
+NOT_NOW = ("StoryStudio can't reach Fal right now (is the internet on?). Nothing is lost: the "
+           "sounds made so far are safe. When it's back, carry on, and only the rest is made.")
 
 
 class FalError(Exception):
     """One request that didn't work (the others carry on)."""
+
+
+class Shaky(FalError):
+    """No answer, or not a usable one: Fal may well have taken the request, so asking for the
+    same sound again could pay twice. Questions that cost nothing are simply asked again."""
+
+
+class Slow(FalError):
+    """Fal is still working on it after a very long time."""
+
+
+class Offline(Shaky):
+    """Never got as far as Fal: safe to try again."""
 
 
 def _plain(status, body):
@@ -108,6 +126,7 @@ class Fal:
         self._cdn = None
         self._lock = threading.Lock()
         self._uploaded = {}
+        self._mine = threading.local()       # .ticket: writes down this thread's requests
 
     # ---- plumbing -------------------------------------------------------------------
     def _send(self, method, url, body=None, headers=None, timeout=120, auth=True):
@@ -130,16 +149,39 @@ class Fal:
             stop = _plain(ex.code, text)
             if stop:
                 raise StoryError(stop)
-            raise FalError(f"{ex.code}: {text[:300]}")
-        except (urllib.error.URLError, TimeoutError, OSError) as ex:
-            raise FalError(f"couldn't reach Fal: {ex}")
+            kind = Shaky if ex.code in (408, 425, 429) or ex.code >= 500 else FalError
+            raise kind(f"{ex.code}: {text[:300]}")
+        except urllib.error.URLError as ex:
+            late = isinstance(ex.reason, TimeoutError)
+            raise (Shaky if late else Offline)(f"couldn't reach Fal: {ex}")
+        except (TimeoutError, OSError, http.client.HTTPException) as ex:
+            raise Shaky(f"Fal stopped answering: {ex}")
+
+    def _patient(self, ask, cancel=None, only=Shaky):
+        """Asks again for a while when the internet or Fal drops out for a moment. Raises
+        Later when it doesn't come back."""
+        t0, wait = time.time(), 1.0
+        while True:
+            try:
+                return ask()
+            except only as ex:
+                if time.time() - t0 > PATIENCE:
+                    log("Fal can't be reached:", ex)
+                    raise Later(NOT_NOW)
+                log("asking Fal again:", ex)
+            end = time.time() + wait
+            while time.time() < end:
+                if cancel and cancel():
+                    raise StoryError("Stopped.")
+                time.sleep(0.1)
+            wait = min(10.0, wait * 1.6)
 
     def _json(self, method, url, body=None, **kw):
         status, raw = self._send(method, url, body, **kw)
         try:
             return json.loads(raw.decode("utf8") or "{}")
         except ValueError:
-            raise FalError(f"Fal sent something unexpected ({status})")
+            raise Shaky(f"Fal sent something unexpected ({status})")
 
     # ---- putting a clip where Fal can watch it ---------------------------------------
     def upload(self, path, content_type="video/mp4"):
@@ -163,6 +205,8 @@ class Fal:
                            headers={"Authorization": f"{kind} {token}",
                                     "Content-Type": content_type, "X-Fal-File-Name": name})
             url = r.get("access_url")
+        except Offline:
+            raise
         except (FalError, KeyError) as ex:
             log("fal file store said no, trying the other way:", ex)
         if not url:                                 # the older way in
@@ -177,10 +221,35 @@ class Fal:
 
     # ---- one request, start to finish ------------------------------------------------
     def run(self, endpoint, payload, cancel=None, timeout=900):
-        sub = self._json("POST", QUEUE + endpoint, payload)
-        status_url, result_url = sub.get("status_url"), sub.get("response_url")
-        if not status_url or not result_url:
+        ticket = None
+        if getattr(self._mine, "ticket", None):
+            self._mine.part += 1
+            ticket = self._mine.ticket(self._mine.part)
+        sub = ticket.load() if ticket else None
+        if sub and sub.get("status_url") and sub.get("response_url"):
+            try:                                 # asked for (and paid) before a crash
+                return self._wait(sub, cancel, timeout)
+            except (Shaky, Slow):                # not gone, only no answer: never paid again
+                raise
+            except FalError as ex:
+                log("an earlier Fal request is gone, asking again:", ex)
+            except Later:
+                raise
+            except StoryError as ex:
+                if str(ex) == "Stopped.":
+                    raise
+        if callable(payload):                    # (the clip is only sent when it is needed)
+            payload = self._patient(payload, cancel)
+        sub = self._patient(lambda: self._json("POST", QUEUE + endpoint, payload), cancel,
+                            only=Offline)
+        if not sub.get("status_url") or not sub.get("response_url"):
             raise FalError(f"Fal didn't take the request: {str(sub)[:200]}")
+        if ticket:
+            ticket.save(sub)
+        return self._wait(sub, cancel, timeout)
+
+    def _wait(self, sub, cancel, timeout):
+        status_url, result_url = sub["status_url"], sub["response_url"]
         t0, wait = time.time(), 0.8
         while True:
             if cancel and cancel():
@@ -189,20 +258,20 @@ class Fal:
                 except (FalError, StoryError):
                     pass
                 raise StoryError("Stopped.")
-            st = self._json("GET", status_url)
+            st = self._patient(lambda: self._json("GET", status_url), cancel)
             if st.get("status") == "COMPLETED":
                 if st.get("error"):
                     raise FalError(f"{st.get('error_type', '')} {st['error']}"[:300])
                 break
             if time.time() - t0 > timeout:
-                raise FalError("Fal took too long")
+                raise Slow("Fal took too long")
             time.sleep(wait)
             wait = min(3.0, wait * 1.3)
-        return self._json("GET", result_url)
+        return self._patient(lambda: self._json("GET", result_url), cancel)
 
     def fetch(self, url, dest):
         """Download a result and save it as an ordinary WAV file."""
-        _, raw = self._send("GET", url, auth=False, timeout=300)
+        _, raw = self._patient(lambda: self._send("GET", url, auth=False, timeout=300))
         tmp = Path(str(dest) + ".part")
         tmp.write_bytes(raw)
         r = subprocess.run([ffmpeg(), "-y", "-v", "error", "-i", str(tmp), "-vn", "-ar", "48000",
@@ -222,8 +291,9 @@ class Fal:
         least two are made: that is the fewest Mirelo gives). Returns seconds billed."""
         duration = max(1.0, min(VIDEO_MAX, float(duration)))
         n = max(2, min(8, len(dests)))
-        res = self.run(SFX_VIDEO, {"video_url": self.upload(clip), "text_prompt": prompt,
-                                   "duration": round(duration, 2), "num_samples": n}, cancel)
+        res = self.run(SFX_VIDEO, lambda: {
+            "video_url": self.upload(clip), "text_prompt": prompt,
+            "duration": round(duration, 2), "num_samples": n}, cancel)
         audio = res.get("audio") or []
         if isinstance(audio, dict):
             audio = [audio]
@@ -239,12 +309,13 @@ class Fal:
         in dests (1 to 4). Returns seconds billed."""
         duration = max(1.0, min(SHOT_MAX, float(duration)))
         n = max(1, min(4, len(dests)))
-        payload = {"video_url": self.upload(clip), "duration": round(duration, 2),
+        payload = {"duration": round(duration, 2),
                    "num_samples": n, "preserve_speech": False, "upload_audio_format": "wav",
                    "negative_prompt": negative or SHOT_NEGATIVE}
         if prompt:
             payload["text_prompt"] = prompt[:500]
-        res = self.run(SFX_SHOT, payload, cancel, timeout=1800)
+        res = self.run(SFX_SHOT, lambda: dict(payload, video_url=self.upload(clip)), cancel,
+                       timeout=1800)
         audio = res.get("audio") or []
         if isinstance(audio, dict):
             audio = [audio]
@@ -269,10 +340,11 @@ class Fal:
         return duration
 
 
-def run_jobs(jobs, key, progress=None, cancel=None):
+def run_jobs(jobs, key, progress=None, cancel=None, each=None, ticket=None):
     """jobs: the same dicts the on-PC sound AI takes ({video, duration, prompt, cands, out,
     loop}). A job with a video is made by watching it; one without is made from its
-    description. Returns ({index: error text}, {"seconds": {endpoint: seconds}, "cost": $})."""
+    description. each(index, dollars): called the moment a sound is there. ticket(index, part):
+    where to write a request down. Returns ({index: error text}, {"seconds": {endpoint: seconds}, "cost": $})."""
     if not jobs:
         return {}, {"seconds": {}, "cost": 0.0}
     fal = Fal(key)
@@ -290,12 +362,15 @@ def run_jobs(jobs, key, progress=None, cancel=None):
         if stop or (cancel and cancel()):
             return
         j = jobs[i]
+        fal._mine.ticket, fal._mine.part = (lambda p: ticket(i, p)) if ticket else None, 0
+        cost = 0.0
         try:
             if j.get("shot"):
                 secs = fal.from_shot(j["video"], j["prompt"], j["duration"], j["cands"],
                                      j.get("negative") or SHOT_NEGATIVE, cancel)
                 with lock:
                     used[SFX_SHOT] += secs
+                cost = secs * PRICE[SFX_SHOT]
             elif j.get("video"):
                 if len(j["cands"]) < 2:              # Mirelo always makes at least two
                     j["cands"].append(str(Path(j["cands"][0]).with_name(
@@ -304,15 +379,19 @@ def run_jobs(jobs, key, progress=None, cancel=None):
                                       cancel)
                 with lock:
                     used[SFX_VIDEO] += secs
+                cost = secs * PRICE[SFX_VIDEO]
             else:
                 for dest in j["cands"]:
                     secs = fal.from_text(j["prompt"], j["duration"], dest,
                                          loop=bool(j.get("loop")), cancel=cancel)
                     with lock:
                         used[SFX_TEXT] += secs
+                    cost += secs * PRICE[SFX_TEXT]
+            if each and Path(j["cands"][0]).exists():
+                each(i, cost)
         except StoryError as ex:
             with lock:
-                stop.append(str(ex))
+                stop.append(ex)
         except Exception as ex:
             log("fal sound failed:", j.get("prompt", "")[:60], type(ex).__name__, ex)
             with lock:
@@ -324,9 +403,12 @@ def run_jobs(jobs, key, progress=None, cancel=None):
 
     with ThreadPoolExecutor(max_workers=WORKERS) as ex:
         list(ex.map(one, range(len(jobs))))
-    credit_out = bool(stop) and "out of credit" in stop[0]
+    later = next((ex for ex in stop if isinstance(ex, Later)), None)
+    if later:
+        raise later
+    credit_out = bool(stop) and "out of credit" in str(stop[0])
     if stop and not credit_out:
-        raise StoryError(stop[0])
+        raise StoryError(str(stop[0]))
     if cancel and cancel():
         raise StoryError("Stopped.")
     for i, j in enumerate(jobs):
